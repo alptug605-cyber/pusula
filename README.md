@@ -8,8 +8,6 @@ Windows için hızlı dosya bulucu: anlık dosya ve içerik araması, her yerden
 2. Windows uyarısı çıkarsa "Ek bilgi > Yine de çalıştır" de. Yönetici izni gerekmez.
 3. Pusula Başlat menüsüne ve masaüstüne eklenir; Ctrl + Space ile hızlı menü açılır.
 
-Kurulum istemeyenler için aynı sayfada taşınabilir `Pusula-Windows.zip` de var.
-
 Güncellemeler Ayarlar > Güncelleme bölümünden denetlenir. Asistan ve düzenleyici için Ayarlar'a kendi Anthropic API anahtarını girmen gerekir.
 
 ## Geliştirme

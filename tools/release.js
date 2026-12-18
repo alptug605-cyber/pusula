@@ -1,7 +1,7 @@
-// Yayın dosyalarını üretir: dist/release/{latest.json, update.json, Pusula-Windows.zip}
+// Yayın dosyalarını üretir: dist/release/{latest.json, update.json, Pusula-Setup.exe}
 // Kullanım: node tools/release.js "Sürüm notu" [--full] [--no-zip]
 //   --full   : node_modules ya da Electron değiştiyse; uygulama kendini güncellemek yerine tam paketi indirtir.
-//   --no-zip : yalnızca latest.json ve update.json üretir (hızlı).
+//   --no-zip : kurulum programını üretmez, yalnızca latest.json ve update.json (hızlı).
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -24,7 +24,6 @@ fs.writeFileSync(path.join(out, 'update.json'), JSON.stringify({ version: pkg.ve
 fs.writeFileSync(path.join(out, 'latest.json'), JSON.stringify({ version: pkg.version, notes, date: new Date().toISOString().slice(0, 10), full: args.includes('--full') }, null, 2));
 console.log(`v${pkg.version}: ${files.length} dosya, update.json ${(fs.statSync(path.join(out, 'update.json')).size / 1024).toFixed(0)} KB`);
 
-const skipPack = args.includes('--installer-only');
 if (!args.includes('--no-zip')) {
   // Kabuk kullanılmaz: cmd.exe "^" işaretini yutar ve --ignore desenleri node_modules içindeki dist klasörlerini de siler.
   const cli = path.join(root, 'node_modules', '@electron', 'packager', 'bin', 'electron-packager.mjs');
@@ -38,7 +37,4 @@ if (!args.includes('--no-zip')) {
   finally { execFileSync('subst', [drv, '/D']); }
   fs.copyFileSync(path.join(root, 'dist', 'installer', 'Pusula-Setup.exe'), path.join(out, 'Pusula-Setup.exe'));
   console.log(`Pusula-Setup.exe ${(fs.statSync(path.join(out, 'Pusula-Setup.exe')).size / 1048576).toFixed(0)} MB`);
-  const zip = path.join(out, 'Pusula-Windows.zip');
-  execFileSync('powershell', ['-NoProfile', '-Command', `Compress-Archive -Path '${path.join(root, 'dist', 'Pusula-win32-x64')}' -DestinationPath '${zip}' -Force`], { stdio: 'inherit' });
-  console.log(`Pusula-Windows.zip ${(fs.statSync(zip).size / 1048576).toFixed(0)} MB`);
 }
