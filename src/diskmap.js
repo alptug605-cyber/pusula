@@ -8,10 +8,12 @@ const TTL = 20000;
 
 function makeDiskMap(db) {
   const q = db.prepare('SELECT path, is_dir, ext, size, mtime FROM files WHERE path >= ? AND path < ?');
+  const qs = db.prepare('SELECT path, size, files, mtime FROM sizes WHERE path >= ? AND path < ?');
+  const qs1 = db.prepare('SELECT path, size, files, mtime FROM sizes WHERE path = ?');
   const cache = new Map();
 
   const blank = (name, p, isDir) => ({ name, path: p, is_dir: isDir ? 1 : 0, size: 0, files: 0, dirs: 0, mtime: 0, cats: {} });
-  const add = (n, size, kind, mtime) => { n.size += size; n.files++; n.cats[kind] = (n.cats[kind] || 0) + size; if (mtime > n.mtime) n.mtime = mtime; };
+  const add = (n, size, kind, mtime, cnt = 1) => { n.size += size; n.files += cnt; n.cats[kind] = (n.cats[kind] || 0) + size; if (mtime > n.mtime) n.mtime = mtime; };
   const top = (cats) => { let k = 'diger', m = -1; for (const c in cats) if (cats[c] > m) { m = cats[c]; k = c; } return k; };
 
   function get(dir) {
@@ -21,29 +23,34 @@ function makeDiskMap(db) {
 
     const root = blank(dir, dir, true);
     const l1 = new Map();
-    for (const r of q.iterate(base, base + '￿')) {
-      const rel = r.path.slice(base.length);
+    // rel: taban klasöre göre yol. Ölçülmüş (aranmayan) klasörler, içinde tek bir toplam varmış gibi eklenir.
+    const put = (rel, isDirRow, size, kind, mt, cnt) => {
       const i = rel.indexOf('\\');
       const n1 = i < 0 ? rel : rel.slice(0, i);
       let a = l1.get(n1);
-      if (!a) { a = blank(n1, base + n1, i >= 0 || r.is_dir); a.kids = new Map(); l1.set(n1, a); }
-      if (r.is_dir) {
-        root.dirs++;
-        if (i >= 0) a.dirs++; else a.is_dir = 1;
-        continue;
-      }
-      const size = r.size || 0, kind = kindOf(r), mt = r.mtime || 0;
-      add(root, size, kind, mt);
-      if (i < 0) { add(a, size, kind, mt); a.kind = kind; continue; }
+      if (!a) { a = blank(n1, base + n1, i >= 0 || isDirRow); a.kids = new Map(); l1.set(n1, a); }
+      if (isDirRow) { root.dirs++; if (i >= 0) a.dirs++; else a.is_dir = 1; return; }
+      add(root, size, kind, mt, cnt);
+      if (i < 0) { add(a, size, kind, mt, cnt); a.kind = kind; return; }
       a.is_dir = 1;
-      add(a, size, kind, mt);
+      add(a, size, kind, mt, cnt);
       const rest = rel.slice(i + 1);
       const j = rest.indexOf('\\');
-      const n2 = j < 0 ? rest : rest.slice(0, j);
+      const n2 = rest === '' ? 'bu klasördeki dosyalar' : j < 0 ? rest : rest.slice(0, j);
       let b = a.kids.get(n2);
-      if (!b) { b = blank(n2, a.path + '\\' + n2, j >= 0); a.kids.set(n2, b); }
-      add(b, size, kind, mt);
+      if (!b) { b = blank(n2, rest === '' ? a.path : a.path + '\\' + n2, rest !== '' && j >= 0); a.kids.set(n2, b); }
+      add(b, size, kind, mt, cnt);
+    };
+    const hi = base + '\uffff';
+    for (const r of q.iterate(base, hi)) put(r.path.slice(base.length), !!r.is_dir, r.size || 0, r.is_dir ? null : kindOf(r), r.mtime || 0, 1);
+    let measured = 0;
+    for (const r of qs.iterate(base, hi)) {
+      const rel = r.path.slice(base.length);
+      put(rel, true, 0, null, 0, 0);
+      if (r.size > 0) { put(rel + '\\', false, r.size, 'sistem', r.mtime || 0, r.files || 0); measured += r.size; }
     }
+    const own = qs1.get(base.slice(0, -1));
+    if (own && own.size > 0) { put('bu klasördeki dosyalar', false, own.size, 'sistem', own.mtime || 0, own.files || 0); measured += own.size; }
 
     const children = [...l1.values()].sort((x, y) => y.size - x.size);
     for (const c of children) {
@@ -56,7 +63,7 @@ function makeDiskMap(db) {
       delete c.cats;
     }
 
-    const v = { path: dir, size: root.size, files: root.files, dirs: root.dirs, mtime: root.mtime, cats: root.cats, children: children.slice(0, 500), more: Math.max(0, children.length - 500) };
+    const v = { path: dir, size: root.size, files: root.files, dirs: root.dirs, mtime: root.mtime, cats: root.cats, measured, children: children.slice(0, 500), more: Math.max(0, children.length - 500) };
     if (/^[A-Za-z]:\\?$/.test(dir)) {
       try { const s = fs.statfsSync(base); v.disk = { total: s.blocks * s.bsize, free: s.bfree * s.bsize }; } catch {}
     }

@@ -44,6 +44,7 @@ function open(file) {
     CREATE TABLE IF NOT EXISTS moves(
       id INTEGER PRIMARY KEY, ts INTEGER, src TEXT, dst TEXT, reason TEXT, status TEXT);
     CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+    CREATE TABLE IF NOT EXISTS sizes(path TEXT PRIMARY KEY, size INTEGER, files INTEGER, mtime INTEGER, gen INTEGER);
     CREATE TABLE IF NOT EXISTS content(file_id INTEGER PRIMARY KEY, mtime INTEGER, ok INTEGER);
     CREATE VIRTUAL TABLE IF NOT EXISTS cfts USING fts5(body, tokenize='unicode61');
   `);

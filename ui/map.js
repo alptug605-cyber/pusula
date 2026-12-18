@@ -1,7 +1,7 @@
 // Disk haritası görünümü: solda boyuta göre liste, sağda iki seviyeli alan haritası (treemap).
 // app.js'teki view, content, go, setCrumbs, cfg, baseName, rootLabel değişkenlerini kullanır.
-const MAP_COL = { ...KIND_COLOR, klasor: '#94a3b8', kucuk: '#cbd5e1' };
-const MAP_LABEL = { ...KIND_LABEL, kucuk: 'Küçük öğeler (gruplu)' };
+const MAP_COL = { ...KIND_COLOR, klasor: '#94a3b8', kucuk: '#cbd5e1', sistem: '#78716c' };
+const MAP_LABEL = { ...KIND_LABEL, kucuk: 'Küçük öğeler (gruplu)', sistem: 'Sistem ve uygulama verisi' };
 let mapSort = 'size';
 let mapRO = null;
 let mapSeq = 0;
@@ -80,20 +80,32 @@ async function mapView() {
     tmData = await api.invoke('map:get', c.path);
   }
   if (seq !== mapSeq || view.name !== 'map') return;
+  // Bir kutunun neredeyse tamamı tek alt klasörse (ör. Users\\ad) kutu onun içini gösterir.
+  const tmView = { ...tmData, children: tmData.children.map((c) => ({ ...c })) };
+  for (const c of tmView.children.slice(0, 6)) {
+    for (let i = 0; i < 3; i++) {
+      const k = c.kids && c.kids[0];
+      if (!c.is_dir || !k || !k.is_dir || k.kind === 'kucuk' || k.path === c.path || k.size < c.size * 0.85) break;
+      const sub = await api.invoke('map:get', k.path);
+      c.name += '\\' + k.name; c.path = k.path; c.kids = sub.children.filter((x) => x.size > 0).slice(0, 14).map((x) => ({ name: x.name, path: x.path, is_dir: x.is_dir, size: x.size, kind: x.kind }));
+    }
+  }
+  if (seq !== mapSeq || view.name !== 'map') return;
   const tmNote = tmData === data ? '' : ` · ${esc(tmData.path.slice(p.replace(/\\+$/, '').length + 1))} içi`;
 
   const isRoot = parts.length === 1;
   const parent = isRoot ? null : parts.length === 2 ? parts[0] + '\\' : parts.slice(0, -1).join('\\');
   const cats = Object.entries(data.cats).sort((a, b) => b[1] - a[1]);
-  const kids = data.children.slice();
+  const kids = data.children.filter((c) => c.size > 0 || c.files > 0);
   if (mapSort === 'name') kids.sort((a, b) => a.name.localeCompare(b.name, 'tr'));
   if (mapSort === 'date') kids.sort((a, b) => b.mtime - a.mtime);
   const max = data.children.length ? data.children[0].size : 0;
   let diskLine = '';
   if (data.disk) {
     const used = data.disk.total - data.disk.free, rest = Math.max(0, used - data.size);
-    diskLine = `<div class="dm-disk">Diskte <b>${fmtSize(used)}</b> dolu, ${fmtSize(data.disk.free)} boş (toplam ${fmtSize(data.disk.total)}).` +
-      (rest > data.size * 0.02 ? ` Bunun <b>${fmtSize(rest)}</b> kadarı haritada yok: Pusula’nın indekslemediği sistem ve program klasörleri.` : '') + '</div>';
+    diskLine = `<div class="dm-disk" title="Sistem ve uygulama verisi (Windows, programlar, AppData) yalnızca ölçülür, aramaya girmez. Ölçülemeyen kısım: sayfalama ve hazırda bekletme dosyaları, geri yükleme noktaları, erişim izni olmayan klasörler.">Diskte <b>${fmtSize(used)}</b> dolu, ${fmtSize(data.disk.free)} boş.` +
+      (data.measured ? ` <b>${fmtSize(data.measured)}</b> sistem ve uygulama verisi.` : '') +
+      (rest > used * 0.02 ? ` <b>${fmtSize(rest)}</b> ölçülemedi (korumalı sistem dosyaları).` : '') + '</div>';
   }
   const row = (c) => `<div class="dr" data-p="${esc(c.path)}" data-d="${c.is_dir}" title="${esc(c.path)}">
       <span class="di" style="--c:${MAP_COL[c.kind] || MAP_COL.diger}">${c.is_dir ? IC.folder : IC.file}</span>
@@ -113,7 +125,7 @@ async function mapView() {
         ${diskLine}
         <div class="dm-tools"><div class="seg">${[['size', 'Boyut'], ['name', 'Ad'], ['date', 'Tarih']].map(([k, l]) => `<button class="${mapSort === k ? 'on' : ''}" data-sort="${k}">${l}</button>`).join('')}</div><span>${nf(data.children.length + data.more)} öğe</span></div>
       </div>
-      <div class="dm-list">${kids.length ? kids.map(row).join('') : '<div class="empty">Bu klasörde indekslenmiş bir şey yok.</div>'}${data.more ? `<div class="empty" style="padding:14px 0">ve ${nf(data.more)} küçük öğe daha</div>` : ''}</div>
+      <div class="dm-list">${kids.length ? kids.map(row).join('') : '<div class="empty">Bu klasörün içi için ayrıntı tutulmuyor.</div>'}${data.more ? `<div class="empty" style="padding:14px 0">ve ${nf(data.more)} küçük öğe daha</div>` : ''}</div>
     </div>
     <div class="dm-r">
       <div class="dm-rt"><b>Alan haritası${tmNote}</b><small>Kutunun büyüklüğü kapladığı alanla orantılı · rengi içeriğin türü · tıklayınca içine girer</small></div>
@@ -122,8 +134,9 @@ async function mapView() {
     </div></div>`;
 
   const dm = content.querySelector('.dm'), tm = $('#tm');
-  drawTreemap(tm, tmData);
-  let t; mapRO = new ResizeObserver(() => { clearTimeout(t); t = setTimeout(() => drawTreemap(tm, tmData), 80); }); mapRO.observe(tm);
+  dm.querySelector('.dm-list').scrollTop = 0;
+  drawTreemap(tm, tmView);
+  let t; mapRO = new ResizeObserver(() => { clearTimeout(t); t = setTimeout(() => drawTreemap(tm, tmView), 80); }); mapRO.observe(tm);
   if (parent) $('#dmUp').onclick = () => go({ name: 'map', path: parent });
   dm.addEventListener('click', (e) => {
     const rt = e.target.closest('[data-root]'); if (rt) return go({ name: 'map', path: rt.dataset.root });

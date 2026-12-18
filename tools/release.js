@@ -24,11 +24,20 @@ fs.writeFileSync(path.join(out, 'update.json'), JSON.stringify({ version: pkg.ve
 fs.writeFileSync(path.join(out, 'latest.json'), JSON.stringify({ version: pkg.version, notes, date: new Date().toISOString().slice(0, 10), full: args.includes('--full') }, null, 2));
 console.log(`v${pkg.version}: ${files.length} dosya, update.json ${(fs.statSync(path.join(out, 'update.json')).size / 1024).toFixed(0)} KB`);
 
+const skipPack = args.includes('--installer-only');
 if (!args.includes('--no-zip')) {
   // Kabuk kullanılmaz: cmd.exe "^" işaretini yutar ve --ignore desenleri node_modules içindeki dist klasörlerini de siler.
   const cli = path.join(root, 'node_modules', '@electron', 'packager', 'bin', 'electron-packager.mjs');
-  execFileSync(process.execPath, [cli, '.', 'Pusula', '--platform=win32', '--arch=x64', '--out=dist', '--overwrite', '--no-asar', '--prune=true', '--ignore=^/dist', '--ignore=^/tools', '--ignore=^/OPTIMIZASYON', '--ignore=^/\\.git'], { cwd: root, stdio: 'inherit' });
+  execFileSync(process.execPath, [cli, '.', 'Pusula', '--platform=win32', '--arch=x64', '--out=dist', '--overwrite', '--no-asar', '--prune=true', '--ignore=^/dist', '--ignore=^/tools', '--ignore=^/build', '--ignore=^/README', '--ignore=^/OPTIMIZASYON', '--ignore=^/\\.git', '--icon=build/icon.ico', `--app-version=${pkg.version}`, '--win32metadata.CompanyName=Pusula', '--win32metadata.FileDescription=Pusula'], { cwd: root, stdio: 'inherit' });
   if (!fs.existsSync(path.join(root, 'dist', 'Pusula-win32-x64', 'resources', 'app', 'node_modules', '@anthropic-ai', 'sdk', 'package.json'))) throw new Error('Paket eksik: bağımlılıklar kopyalanmamış.');
+  // Kurulum programı: paketlenmiş klasörü NSIS ile sarar (kullanıcıya özel kurulum, yönetici izni istemez).
+  // makensis 260 karakterden uzun yolları açamaz; proje klasörü geçici bir sürücü harfine bağlanır.
+  const drv = ['W:', 'V:', 'U:', 'T:'].find((d) => !fs.existsSync(d + '\\'));
+  execFileSync('subst', [drv, root]);
+  try { execFileSync(process.execPath, [drv + '\\node_modules\\electron-builder\\cli.js', '--win', 'nsis', '--prepackaged', 'dist\\Pusula-win32-x64', '--publish', 'never'], { cwd: drv + '\\', stdio: 'inherit' }); }
+  finally { execFileSync('subst', [drv, '/D']); }
+  fs.copyFileSync(path.join(root, 'dist', 'installer', 'Pusula-Setup.exe'), path.join(out, 'Pusula-Setup.exe'));
+  console.log(`Pusula-Setup.exe ${(fs.statSync(path.join(out, 'Pusula-Setup.exe')).size / 1048576).toFixed(0)} MB`);
   const zip = path.join(out, 'Pusula-Windows.zip');
   execFileSync('powershell', ['-NoProfile', '-Command', `Compress-Archive -Path '${path.join(root, 'dist', 'Pusula-win32-x64')}' -DestinationPath '${zip}' -Force`], { stdio: 'inherit' });
   console.log(`Pusula-Windows.zip ${(fs.statSync(zip).size / 1048576).toFixed(0)} MB`);

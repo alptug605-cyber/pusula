@@ -9,7 +9,7 @@ const { extractAny, CONTENT_EXT, MAX_FILE } = require('./extract');
 try { os.setPriority(os.constants.priority.PRIORITY_LOW); } catch {}
 
 const port = process.parentPort;
-let db, upsert, delOne, delRange, sweep, getMeta, setMeta, hasPath;
+let db, upsert, delOne, delRange, sweep, putSize, sweepSizes, getMeta, setMeta, hasPath;
 let cfg = { roots: [], excludeNames: [], excludePaths: [] };
 let exNames = new Set();
 let exPaths = [];
@@ -52,7 +52,7 @@ function rowFor(full, st) {
 
 const tick = () => new Promise((r) => setImmediate(r));
 
-async function walk(root, gen) {
+async function walk(root, gen, skipped) {
   const stack = [root];
   let batch = [];
   let dirs = 0;
@@ -71,7 +71,7 @@ async function walk(root, gen) {
       if (e.isSymbolicLink()) continue;
       const full = dir.endsWith(path.sep) ? dir + e.name : dir + path.sep + e.name;
       if (e.isDirectory()) {
-        if (excludedDir(e.name, full)) continue;
+        if (excludedDir(e.name, full)) { if (skipped) skipped.push(full); continue; }
         batch.push([full, dir, e.name, norm(e.name), null, 1, null, 0]);
         stack.push(full);
       } else if (e.isFile()) {
@@ -91,18 +91,56 @@ async function walk(root, gen) {
   flush();
 }
 
+// Aramaya girmeyen klasörlerin (Windows, Program Files, AppData, node_modules…) yalnızca boyutunu ölçer.
+// Dosya adları kaydedilmez; disk haritası için klasör başına bir toplam satırı tutulur.
+// Ayrıntı derinliği: sistem klasörleri ve AppData için 3 seviye, diğerleri için tek toplam.
+async function measure(dirs, gen) {
+  let n = 0;
+  for (const top of dirs) {
+    const tl = top.toLowerCase();
+    const cap = path.basename(tl) === 'appdata' || exPaths.some((p) => tl === p || tl.startsWith(p + '\\')) ? 3 : 0;
+    const rows = new Map();
+    const stack = [[top, 0, null]];
+    while (stack.length) {
+      const [dir, depth, up] = stack.pop();
+      let row = up;
+      if (depth <= cap) { row = { size: 0, files: 0, mtime: 0 }; rows.set(dir, row); }
+      let ents;
+      try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+      for (const e of ents) {
+        if (e.isSymbolicLink()) continue;
+        const full = dir + path.sep + e.name;
+        if (e.isDirectory()) stack.push([full, depth + 1, row]);
+        else if (e.isFile()) {
+          let st; try { st = fs.statSync(full); } catch { continue; }
+          row.size += st.size; row.files++; if (st.mtimeMs > row.mtime) row.mtime = Math.floor(st.mtimeMs);
+        }
+      }
+      if (++n % 50 === 0) { await tick(); if (n % 2000 === 0) post({ type: 'progress', scanning: true, current: dir, added: total }); }
+    }
+    db.exec('BEGIN');
+    try { for (const [p, r] of rows) putSize.run(p, r.size, r.files, r.mtime, gen); db.exec('COMMIT'); } catch { try { db.exec('ROLLBACK'); } catch {} }
+  }
+}
+
 function rangeOf(dir) {
   const p = dir.endsWith(path.sep) ? dir : dir + path.sep;
   return [p, p.slice(0, -1) + ']']; // ']' = '\' + 1
 }
 
-async function scanRoot(root) {
+async function scanRoot(root, network) {
   if (!fs.existsSync(root)) return; // sürücü takılı değil: mevcut indeks korunur
   const gen = Date.now();
-  await walk(root, gen);
+  const skipped = [];
+  await walk(root, gen, skipped);
   const [a, b] = rangeOf(root);
   sweep.run(gen, a, b);
   setMeta.run('scan:' + root, String(gen));
+  if (!network) { // ağ sürücülerinde boyut ölçümü yapılmaz
+    await measure(skipped, gen);
+    sweepSizes.run(gen, a, b);
+    setMeta.run('sizes:' + root, String(gen));
+  }
 }
 
 async function scanAll(force) {
@@ -112,9 +150,10 @@ async function scanAll(force) {
   for (const r of cfg.roots) {
     const last = Number(getMeta.get('scan:' + r.path)?.v || 0);
     const maxAge = 22 * 3600e3; // tam tarama günde bir; aradaki değişiklikleri izleyici anında yakalar
-    if (!force && Date.now() - last < maxAge) continue;
+    const sized = r.network || getMeta.get('sizes:' + r.path); // boyut ölçümü hiç yapılmadıysa bir kez tara
+    if (!force && sized && Date.now() - last < maxAge) continue;
     post({ type: 'progress', scanning: true, current: r.path, added: total });
-    try { await scanRoot(r.path); } catch (e) { post({ type: 'log', msg: String(e) }); }
+    try { await scanRoot(r.path, r.network); } catch (e) { post({ type: 'log', msg: String(e) }); }
   }
   scanning = false;
   try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
@@ -249,6 +288,8 @@ port.on('message', (e) => {
     delOne = db.prepare('DELETE FROM files WHERE path = ?');
     delRange = db.prepare('DELETE FROM files WHERE path >= ? AND path < ?');
     sweep = db.prepare('DELETE FROM files WHERE gen < ? AND path >= ? AND path < ?');
+    putSize = db.prepare('INSERT INTO sizes(path,size,files,mtime,gen) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size, files=excluded.files, mtime=excluded.mtime, gen=excluded.gen');
+    sweepSizes = db.prepare('DELETE FROM sizes WHERE gen < ? AND path >= ? AND path < ?');
     getMeta = db.prepare('SELECT v FROM meta WHERE k = ?');
     setMeta = db.prepare('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v');
     hasPath = db.prepare('SELECT 1 FROM files WHERE path = ?');
