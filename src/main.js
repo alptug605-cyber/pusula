@@ -246,7 +246,11 @@ app.whenReady().then(async () => {
   app.setAppUserModelId('Pusula');
   loadCfg();
   if (!cfg.roots.length) { cfg.roots = await detectDrives(); saveCfg(); }
-  db = open(path.join(app.getPath('userData'), 'index.db'));
+  const dbPath = path.join(app.getPath('userData'), 'index.db');
+  // İndeks bozulmuşsa (ör. iki kopya aynı anda yazdıysa) kenara alınır ve baştan kurulur; indeks yalnızca bir önbellektir.
+  try { const t = open(dbPath); const ok = t.prepare('PRAGMA quick_check').get(); t.close(); if (!ok || ok.quick_check !== 'ok') throw new Error('bozuk'); }
+  catch { for (const ext of ['', '-wal', '-shm']) { try { fs.renameSync(dbPath + ext, dbPath + ext + '.bozuk-' + Date.now()); } catch {} } }
+  db = open(dbPath);
   search = makeSearch(db);
   diskMap = makeDiskMap(db);
   ai = makeAI({ getKey, getModel: () => cfg.model, search, recent, inIndex });

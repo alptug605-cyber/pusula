@@ -264,6 +264,12 @@ function watchPoints(root) {
   return pts;
 }
 
+let rewatchTimer = null;
+function shallowPoints(root) {
+  const home = os.homedir();
+  if (root.toLowerCase() !== path.parse(home).root.toLowerCase()) return [];
+  return [root, path.dirname(home), home];
+}
 function startWatch() {
   for (const w of watchers) { try { w.close(); } catch {} }
   watchers = [];
@@ -272,6 +278,15 @@ function startWatch() {
     for (const p of watchPoints(r.path)) {
       try {
         const w = fs.watch(p, { recursive: true }, (ev, fn) => onEvent(p, fn));
+        w.on('error', () => { try { w.close(); } catch {} });
+        watchers.push(w);
+      } catch {}
+    }
+    // Sistem sürücüsü alt klasörlere bölündüğü için, sonradan açılan üst düzey klasörler (ör. C:\Yeni) izlenmez.
+    // Kök ve kullanıcı klasörü ayrıca yüzeysel izlenir: yeni klasör görülünce indekslenir ve izleme listesi yenilenir.
+    for (const p of shallowPoints(r.path)) {
+      try {
+        const w = fs.watch(p, { recursive: false }, (ev, fn) => { onEvent(p, fn); if (!rewatchTimer) rewatchTimer = setTimeout(() => { rewatchTimer = null; startWatch(); }, 6000); });
         w.on('error', () => { try { w.close(); } catch {} });
         watchers.push(w);
       } catch {}
