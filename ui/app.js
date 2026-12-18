@@ -11,7 +11,7 @@ const rootLabel = (p) => (/^[A-Za-z]:\\$/.test(p) ? `Yerel Disk (${p.slice(0, 2)
 
 // ---------- kenar çubuğu ----------
 $('#sIcon').innerHTML = IC.search;
-const NAV = [['home', 'Ana Sayfa', IC.home], ['map', 'Disk haritası', IC.pie], ['assistant', 'Asistan', IC.chat], ['organizer', 'Düzenleyici', IC.wand], ['settings', 'Ayarlar', IC.gear]];
+const NAV = [['home', 'Ana Sayfa', IC.home], ['map', 'Disk haritası', IC.pie], ['clean', 'Temizlik', IC.broom], ['assistant', 'Asistan', IC.chat], ['organizer', 'Düzenleyici', IC.wand], ['settings', 'Ayarlar', IC.gear]];
 function drawNav(pending = drawNav.pending || 0) {
   drawNav.pending = pending;
   $('#nav').innerHTML = NAV.map(([id, label, ic]) => `<button class="nv ${view.name === id ? 'on' : ''}" data-v="${id}">${ic}<span>${label}</span>${id === 'organizer' && pending ? `<span class="badge">${pending}</span>` : ''}</button>`).join('');
@@ -94,6 +94,7 @@ async function render() {
   if (view.name === 'home') return home();
   if (view.name === 'folder') return folder();
   if (view.name === 'map') return mapView();
+  if (view.name === 'clean') return cleanView();
   if (view.name === 'search') return doSearch();
   if (view.name === 'assistant') return assistant();
   if (view.name === 'organizer') return organizerView();
@@ -235,6 +236,40 @@ function settings() {
     const r = await save({ hotkey: [...mods, key].join('+') });
     e.target.value = r.hotkey;
     if (!r.hotkeyOk) alert('Bu kısayol başka bir uygulamada kullanılıyor; eskisi korundu.');
+  };
+}
+
+// ---------- temizlik ----------
+let cleanData = null, cleanScan = null;
+async function cleanView(msg) {
+  setCrumbs([{ label: 'Temizlik' }]);
+  const head = `<div class="set"><h2>Temizlik</h2>
+    <p class="sub">Yalnızca kendiliğinden yeniden oluşan önbellek ve geçici dosyalar. Önce taranır; sen seçmeden hiçbir şey silinmez. Programlara, belgelere, İndirilenler’e ve kayıt defterine dokunulmaz.</p>`;
+  if (!cleanData) {
+    content.innerHTML = head + '<div class="empty">Taranıyor…</div></div>';
+    if (!cleanScan) cleanScan = api.invoke('clean:scan').finally(() => { cleanScan = null; }); // aynı anda tek tarama
+    const d = await cleanScan;
+    cleanData = d;
+    if (view.name !== 'clean') return;
+  }
+  const total = cleanData.reduce((s, c) => s + c.size, 0);
+  content.innerHTML = head + `<div class="bar"><button class="btn" id="clScan">Yeniden tara</button><span class="note" id="clMsg">${esc(msg || '')}</span><span class="grow"></span><button class="btn pri" id="clRun">Seçilenleri temizle</button></div>
+    <div class="grp">${cleanData.map((c) => `<label class="row" title="${esc(c.where.join('\n'))}"><input type="checkbox" data-id="${c.id}" ${c.on ? 'checked' : ''} ${c.locked || !c.size ? 'disabled' : ''}>
+      <div class="l">${esc(c.label)}<small>${esc(c.desc)}${c.locked ? ` <b style="color:#b45309">${esc(c.locked)}</b>` : ''}</small></div>
+      <b style="white-space:nowrap">${c.size ? fmtSize(c.size) : 'boş'}</b></label>`).join('')}</div>
+    <p class="sub" style="margin-top:12px">Bulunan toplam: <b>${fmtSize(total) || '0 B'}</b>. Silinenler geri dönüşüm kutusuna gitmez, geri alınamaz. Önbelleği silinen program ilk açılışta biraz yavaş olabilir.</p></div>`;
+  const sel = () => [...content.querySelectorAll('input[data-id]:checked')].map((c) => c.dataset.id);
+  const upd2 = () => { const ids = sel(); const sum = cleanData.filter((c) => ids.includes(c.id)).reduce((s, c) => s + c.size, 0); $('#clRun').textContent = ids.length ? `Seçilenleri temizle (${fmtSize(sum)})` : 'Seçilenleri temizle'; $('#clRun').disabled = !ids.length; };
+  content.querySelectorAll('input[data-id]').forEach((i) => i.onchange = upd2); upd2();
+  $('#clScan').onclick = () => { cleanData = null; cleanView(); };
+  $('#clRun').onclick = async () => {
+    const ids = sel(); if (!ids.length) return;
+    const names = cleanData.filter((c) => ids.includes(c.id)).map((c) => '• ' + c.label + ' (' + fmtSize(c.size) + ')').join('\n');
+    if (!confirm('Şunlar kalıcı olarak silinecek:\n\n' + names + '\n\nBu işlem geri alınamaz. Devam edilsin mi?')) return;
+    $('#clRun').disabled = true; $('#clScan').disabled = true; $('#clMsg').textContent = 'Temizleniyor…';
+    const r = await api.invoke('clean:run', ids);
+    cleanData = null;
+    cleanView(r.error ? r.error : `${fmtSize(r.freed) || '0 B'} yer açıldı, ${r.deleted.toLocaleString('tr-TR')} dosya silindi` + (r.skipped ? `, ${r.skipped.toLocaleString('tr-TR')} dosya kullanımda olduğu için atlandı.` : '.'));
   };
 }
 

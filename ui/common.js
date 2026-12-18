@@ -35,6 +35,7 @@ const IC = {
   chev: svg('<path d="m9 6 6 6-6 6"/>', 'width="14" height="14"'),
   drive: svg('<rect x="3" y="13" width="18" height="7" rx="2"/><path d="M5 13 7.5 5h9L19 13"/><path d="M7 16.5h.01"/>'),
   pie: svg('<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6.4 6.4"/>'),
+  broom: svg('<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>'),
   send: svg('<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>'),
 };
 const KIND_COLOR = { klasor: '#f5b63a', belge: '#3b82f6', gorsel: '#ec4899', video: '#8b5cf6', ses: '#14b8a6', arsiv: '#a16207', kod: '#64748b', '3d': '#f97316', program: '#ef4444', diger: '#9ca3af' };

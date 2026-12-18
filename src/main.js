@@ -6,13 +6,14 @@ const { execFile } = require('node:child_process');
 const { open, kindOf, makeSearch, KINDS } = require('./db');
 const { makeDiskMap } = require('./diskmap');
 const { makeUpdater } = require('./updater');
+const { makeCleaner } = require('./cleaner');
 const { makeAI } = require('./ai');
 const { makeOrganizer } = require('./organizer');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); return; }
 
 const UI = path.join(__dirname, '..', 'ui');
-let cfg, cfgPath, db, search, ai, organizer, indexer, diskMap, updater;
+let cfg, cfgPath, db, search, ai, organizer, indexer, diskMap, updater, cleaner;
 let mainWin = null, radialWin = null, tray = null;
 let indexStatus = { scanning: false, current: '', added: 0 };
 let quitting = false;
@@ -204,6 +205,8 @@ function ipc() {
   h('listDir', (dir, dirsOnly) => listDir(dir, dirsOnly).catch(() => []));
   h('status', () => statusPayload());
   h('map:get', (dir) => diskMap.get(String(dir)));
+  h('clean:scan', () => cleaner.scan());
+  h('clean:run', async (ids) => { const r = await cleaner.run(Array.isArray(ids) ? ids.map(String) : []); diskMap.clear(); return r; });
   h('upd:get', () => updater.get());
   h('upd:check', () => updater.check());
   h('upd:apply', () => updater.apply());
@@ -249,6 +252,7 @@ app.whenReady().then(async () => {
   ai = makeAI({ getKey, getModel: () => cfg.model, search, recent, inIndex });
   organizer = makeOrganizer({ db, getCfg: () => cfg, ai });
   updater = makeUpdater({ repo: require('../package.json').updateRepo || '', onChange: (st) => send(mainWin, 'update:status', st) });
+  cleaner = makeCleaner({ getRoots: () => cfg.roots.filter((r) => r.enabled && !r.network).map((r) => r.path) });
   ipc();
   startIndexer();
   createRadial();

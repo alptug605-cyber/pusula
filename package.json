@@ -1,6 +1,6 @@
 {
   "name": "pusula",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Hızlı dosya bulucu ve düzenleyici",
   "main": "src/main.js",
   "scripts": {

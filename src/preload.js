@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const INVOKE = new Set(['search', 'recent', 'listDir', 'status', 'open', 'reveal', 'cfg:get', 'cfg:set', 'key:set', 'rescan',
-  'org:list', 'org:run', 'org:apply', 'org:reject', 'org:undo', 'chat:reset', 'chat:send', 'radial:hide', 'main:show', 'map:get', 'upd:get', 'upd:check', 'upd:apply', 'upd:page']);
+  'org:list', 'org:run', 'org:apply', 'org:reject', 'org:undo', 'chat:reset', 'chat:send', 'radial:hide', 'main:show', 'map:get', 'clean:scan', 'clean:run', 'upd:get', 'upd:check', 'upd:apply', 'upd:page']);
 const ON = new Set(['index:status', 'index:changed', 'organizer:changed', 'nav', 'chat:event', 'radial:show', 'radial:hidden', 'test', 'update:status']);
 
 contextBridge.exposeInMainWorld('api', {
