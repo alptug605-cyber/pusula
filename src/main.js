@@ -4,16 +4,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { open, kindOf, makeSearch, KINDS } = require('./db');
-const { makeDiskMap } = require('./diskmap');
 const { makeUpdater } = require('./updater');
-const { makeCleaner } = require('./cleaner');
 const { makeAI } = require('./ai');
 const { makeOrganizer } = require('./organizer');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); return; }
 
 const UI = path.join(__dirname, '..', 'ui');
-let cfg, cfgPath, db, search, ai, organizer, indexer, diskMap, updater, cleaner;
+let cfg, cfgPath, db, search, ai, organizer, indexer, updater;
 let mainWin = null, radialWin = null, tray = null;
 let indexStatus = { scanning: false, current: '', added: 0 };
 let quitting = false;
@@ -197,6 +195,23 @@ function tickSchedule() {
   indexer.postMessage({ type: 'rescan', force: false });
 }
 
+// ---------- ağır işler süreci ----------
+// Disk haritası ve temizlik ana süreçte çalışırsa pencere donar; isteğe bağlı açılan ayrı bir süreçte çalışırlar.
+let worker = null, workerSeq = 0, workerIdle = null;
+const workerWait = new Map();
+const localRoots = () => cfg.roots.filter((r) => r.enabled && !r.network).map((r) => r.path);
+function workerCall(cmd, ...args) {
+  if (!worker) {
+    worker = utilityProcess.fork(path.join(__dirname, 'worker.js'), [], { serviceName: 'Pusula hesaplayıcı' });
+    worker.on('message', (m) => { const w = workerWait.get(m.id); if (!w) return; workerWait.delete(m.id); m.error ? w.reject(new Error(m.error)) : w.resolve(m.result); });
+    worker.on('exit', () => { worker = null; for (const w of workerWait.values()) w.reject(new Error('hesaplayıcı kapandı')); workerWait.clear(); });
+    worker.postMessage({ init: { dbPath: path.join(app.getPath('userData'), 'index.db'), roots: localRoots() } });
+  } else if (cmd !== 'map') worker.postMessage({ id: 0, cmd: 'roots', args: [localRoots()] });
+  clearTimeout(workerIdle);
+  workerIdle = setTimeout(() => { if (worker && !workerWait.size) { try { worker.kill(); } catch {} } }, 120000); // boştayken bellek tutmasın
+  return new Promise((resolve, reject) => { const id = ++workerSeq; workerWait.set(id, { resolve, reject }); worker.postMessage({ id, cmd, args }); });
+}
+
 // ---------- IPC ----------
 function ipc() {
   const h = (ch, fn) => ipcMain.handle(ch, (e, ...a) => fn(...a));
@@ -204,9 +219,9 @@ function ipc() {
   h('recent', (o) => recent(o));
   h('listDir', (dir, dirsOnly) => listDir(dir, dirsOnly).catch(() => []));
   h('status', () => statusPayload());
-  h('map:get', (dir) => diskMap.get(String(dir)));
-  h('clean:scan', () => cleaner.scan());
-  h('clean:run', async (ids) => { const r = await cleaner.run(Array.isArray(ids) ? ids.map(String) : []); diskMap.clear(); return r; });
+  h('map:get', (dir) => workerCall('map', String(dir)));
+  h('clean:scan', () => workerCall('cleanScan'));
+  h('clean:run', (ids) => workerCall('cleanRun', Array.isArray(ids) ? ids.map(String) : []));
   h('upd:get', () => updater.get());
   h('upd:check', () => updater.check());
   h('upd:apply', () => updater.apply());
@@ -252,11 +267,9 @@ app.whenReady().then(async () => {
   catch { for (const ext of ['', '-wal', '-shm']) { try { fs.renameSync(dbPath + ext, dbPath + ext + '.bozuk-' + Date.now()); } catch {} } }
   db = open(dbPath);
   search = makeSearch(db);
-  diskMap = makeDiskMap(db);
   ai = makeAI({ getKey, getModel: () => cfg.model, search, recent, inIndex });
   organizer = makeOrganizer({ db, getCfg: () => cfg, ai });
   updater = makeUpdater({ repo: require('../package.json').updateRepo || '', onChange: (st) => send(mainWin, 'update:status', st) });
-  cleaner = makeCleaner({ getRoots: () => cfg.roots.filter((r) => r.enabled && !r.network).map((r) => r.path) });
   ipc();
   startIndexer();
   createRadial();
@@ -282,4 +295,4 @@ app.whenReady().then(async () => {
 app.on('second-instance', () => showMain());
 app.on('window-all-closed', () => {});
 app.on('before-quit', () => { quitting = true; });
-app.on('will-quit', () => { globalShortcut.unregisterAll(); try { indexer.kill(); } catch {} });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); try { indexer.kill(); } catch {} try { worker && worker.kill(); } catch {} });
