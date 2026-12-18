@@ -1,0 +1,265 @@
+// Arka plan indeksleyici (ayrı süreç, en düşük öncelik).
+// İlk tarama + olay tabanlı izleme (ReadDirectoryChangesW) — boştayken CPU kullanmaz.
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { open, norm } = require('./db');
+const { extractAny, CONTENT_EXT, MAX_FILE } = require('./extract');
+
+try { os.setPriority(os.constants.priority.PRIORITY_LOW); } catch {}
+
+const port = process.parentPort;
+let db, upsert, delOne, delRange, sweep, getMeta, setMeta, hasPath;
+let cfg = { roots: [], excludeNames: [], excludePaths: [] };
+let exNames = new Set();
+let exPaths = [];
+let watchers = [];
+let scanning = false;
+let queue = [];
+let total = 0;
+
+const post = (m) => port.postMessage(m);
+
+function excludedName(name) {
+  const l = name.toLowerCase();
+  // '.' ile başlayanlar: araç ayar dosyaları ve macOS'un "._" artıkları
+  return exNames.has(l) || l.startsWith('$') || l.startsWith('~$') || l.startsWith('.') || l === 'desktop.ini' || l === 'thumbs.db';
+}
+function excludedDir(name, full) {
+  const l = name.toLowerCase();
+  if (exNames.has(l) || l.startsWith('$') || l.startsWith('.')) return true;
+  const fl = full.toLowerCase();
+  return exPaths.some((p) => fl === p || fl.startsWith(p + '\\'));
+}
+function pathExcluded(full) {
+  const fl = full.toLowerCase();
+  if (exPaths.some((p) => fl === p || fl.startsWith(p + '\\'))) return true;
+  const segs = full.split(path.sep);
+  for (let i = 1; i < segs.length - 1; i++) {
+    const l = segs[i].toLowerCase();
+    if (exNames.has(l) || l.startsWith('$') || l.startsWith('.')) return true;
+  }
+  const last = segs[segs.length - 1].toLowerCase();
+  return last.startsWith('~$') || last.startsWith('$') || last.startsWith('.');
+}
+
+function rowFor(full, st) {
+  const name = path.basename(full);
+  const isDir = st.isDirectory() ? 1 : 0;
+  const ext = isDir ? null : (path.extname(name).slice(1).toLowerCase() || null);
+  return [full, path.dirname(full), name, norm(name), ext, isDir, isDir ? null : st.size, Math.floor(st.mtimeMs)];
+}
+
+const tick = () => new Promise((r) => setImmediate(r));
+
+async function walk(root, gen) {
+  const stack = [root];
+  let batch = [];
+  let dirs = 0;
+  const flush = () => {
+    if (!batch.length) return;
+    db.exec('BEGIN');
+    try { for (const r of batch) upsert.run(...r, gen); db.exec('COMMIT'); } catch { try { db.exec('ROLLBACK'); } catch {} }
+    total += batch.length;
+    batch = [];
+  };
+  while (stack.length) {
+    const dir = stack.pop();
+    let ents;
+    try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const e of ents) {
+      if (e.isSymbolicLink()) continue;
+      const full = dir.endsWith(path.sep) ? dir + e.name : dir + path.sep + e.name;
+      if (e.isDirectory()) {
+        if (excludedDir(e.name, full)) continue;
+        batch.push([full, dir, e.name, norm(e.name), null, 1, null, 0]);
+        stack.push(full);
+      } else if (e.isFile()) {
+        if (excludedName(e.name)) continue;
+        let st;
+        try { st = fs.statSync(full); } catch { continue; }
+        const ext = path.extname(e.name).slice(1).toLowerCase() || null;
+        batch.push([full, dir, e.name, norm(e.name), ext, 0, st.size, Math.floor(st.mtimeMs)]);
+      }
+    }
+    if (batch.length >= 2000) flush();
+    if (++dirs % 50 === 0) {
+      await tick();
+      if (dirs % 500 === 0) post({ type: 'progress', scanning: true, current: dir, added: total });
+    }
+  }
+  flush();
+}
+
+function rangeOf(dir) {
+  const p = dir.endsWith(path.sep) ? dir : dir + path.sep;
+  return [p, p.slice(0, -1) + ']']; // ']' = '\' + 1
+}
+
+async function scanRoot(root) {
+  if (!fs.existsSync(root)) return; // sürücü takılı değil: mevcut indeks korunur
+  const gen = Date.now();
+  await walk(root, gen);
+  const [a, b] = rangeOf(root);
+  sweep.run(gen, a, b);
+  setMeta.run('scan:' + root, String(gen));
+}
+
+async function scanAll(force) {
+  if (scanning) return;
+  scanning = true;
+  total = 0;
+  for (const r of cfg.roots) {
+    const last = Number(getMeta.get('scan:' + r.path)?.v || 0);
+    const maxAge = 22 * 3600e3; // tam tarama günde bir; aradaki değişiklikleri izleyici anında yakalar
+    if (!force && Date.now() - last < maxAge) continue;
+    post({ type: 'progress', scanning: true, current: r.path, added: total });
+    try { await scanRoot(r.path); } catch (e) { post({ type: 'log', msg: String(e) }); }
+  }
+  scanning = false;
+  try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
+  post({ type: 'progress', scanning: false, added: total });
+  contentPass();
+}
+
+// ---- içerik indeksi: belgelerin metni (ilk 20 bin karakter) aranabilir olur ----
+let contentBusy = false;
+const CONTENT_CHARS = 20000;
+async function contentPass() {
+  if (contentBusy || scanning) return;
+  contentBusy = true;
+  try {
+    db.exec('DELETE FROM cfts WHERE rowid IN (SELECT file_id FROM content WHERE file_id NOT IN (SELECT id FROM files))');
+    db.exec('DELETE FROM content WHERE file_id NOT IN (SELECT id FROM files)');
+    const skip = [process.env.OneDrive, process.env.OneDriveCommercial].filter(Boolean).map((s) => s.toLowerCase() + '\\'); // buluttaki dosyaları indirtmemek için
+    const net = cfg.roots.filter((r) => r.network).map((r) => r.path.toLowerCase());
+    const q = db.prepare(`SELECT f.id, f.path, f.mtime FROM files f LEFT JOIN content c ON c.file_id = f.id
+      WHERE f.is_dir = 0 AND f.ext IN (${CONTENT_EXT.map((e) => `'${e}'`).join(',')}) AND f.size > 0 AND f.size <= ${MAX_FILE}
+      AND (c.file_id IS NULL OR c.mtime != f.mtime) LIMIT 300`);
+    const delC = db.prepare('DELETE FROM cfts WHERE rowid = ?');
+    const insC = db.prepare('INSERT INTO cfts(rowid, body) VALUES(?, ?)');
+    const mark = db.prepare('INSERT INTO content(file_id, mtime, ok) VALUES(?,?,?) ON CONFLICT(file_id) DO UPDATE SET mtime=excluded.mtime, ok=excluded.ok');
+    let done = 0, errs = 0;
+    for (;;) {
+      const batch = q.all();
+      if (!batch.length || scanning) break;
+      for (const f of batch) {
+        const pl = f.path.toLowerCase();
+        let text = '';
+        if (!skip.some((s) => pl.startsWith(s)) && !net.some((s) => pl.startsWith(s))) {
+          try { text = await extractAny(f.path, CONTENT_CHARS); } catch (e) { if (errs++ < 3) post({ type: 'log', msg: 'içerik okunamadı: ' + f.path + ' :: ' + (e && e.stack || e) }); }
+        }
+        try {
+          delC.run(f.id);
+          if (text && !text.startsWith('[')) insC.run(f.id, norm(text));
+          mark.run(f.id, f.mtime, text ? 1 : 0);
+        } catch {}
+        if (++done % 25 === 0) { post({ type: 'progress', content: true, contentDone: done }); await tick(); }
+      }
+    }
+  } catch (e) { post({ type: 'log', msg: 'content: ' + e }); }
+  contentBusy = false;
+  post({ type: 'progress', content: false });
+}
+
+// ---- izleme ----
+const pending = new Set();
+let flushTimer = null;
+let overflow = false;
+
+function onEvent(base, fn) {
+  if (!fn) return;
+  const full = path.join(base, fn);
+  if (pathExcluded(full)) return;
+  if (pending.size > 8000) { overflow = true; return; }
+  pending.add(full);
+  if (!flushTimer) flushTimer = setTimeout(flushEvents, 2000);
+}
+
+async function flushEvents() {
+  flushTimer = null;
+  if (scanning) { flushTimer = setTimeout(flushEvents, 5000); return; }
+  const items = [...pending];
+  pending.clear();
+  const newDirs = [];
+  db.exec('BEGIN');
+  try {
+    for (const full of items) {
+      let st = null;
+      try { st = fs.lstatSync(full); } catch {}
+      if (st && !st.isSymbolicLink() && (st.isFile() || st.isDirectory())) {
+        if (st.isDirectory() && !hasPath.get(full)) newDirs.push(full);
+        upsert.run(...rowFor(full, st), Date.now());
+      } else if (!st) {
+        delOne.run(full);
+        const [a, b] = rangeOf(full);
+        delRange.run(a, b);
+      }
+    }
+    db.exec('COMMIT');
+  } catch { try { db.exec('ROLLBACK'); } catch {} }
+  for (const d of newDirs) { try { await walk(d, Date.now()); } catch {} }
+  if (overflow) { overflow = false; scanAll(true); }
+  post({ type: 'changed' });
+  contentPass();
+}
+
+function watchPoints(root) {
+  // Sistem sürücüsünde AppData/Windows gürültüsünü dinlememek için alt klasörlere böl.
+  const home = os.homedir();
+  const sysDrive = path.parse(home).root.toLowerCase();
+  if (root.toLowerCase() !== sysDrive) return [root];
+  const pts = [];
+  const kids = (dir, skip) => {
+    try {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!e.isDirectory() || e.isSymbolicLink()) continue;
+        const full = path.join(dir, e.name);
+        if (excludedDir(e.name, full) || skip.includes(e.name.toLowerCase())) continue;
+        pts.push(full);
+      }
+    } catch {}
+  };
+  kids(root, ['users']);
+  kids(home, []);
+  return pts;
+}
+
+function startWatch() {
+  for (const w of watchers) { try { w.close(); } catch {} }
+  watchers = [];
+  for (const r of cfg.roots) {
+    if (r.network || !fs.existsSync(r.path)) continue;
+    for (const p of watchPoints(r.path)) {
+      try {
+        const w = fs.watch(p, { recursive: true }, (ev, fn) => onEvent(p, fn));
+        w.on('error', () => { try { w.close(); } catch {} });
+        watchers.push(w);
+      } catch {}
+    }
+  }
+}
+
+port.on('message', (e) => {
+  const m = e.data;
+  if (m.type === 'init') {
+    db = open(m.dbPath);
+    upsert = db.prepare(`INSERT INTO files(path,parent,name,nname,ext,is_dir,size,mtime,gen) VALUES(?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(path) DO UPDATE SET size=excluded.size, mtime=excluded.mtime, gen=excluded.gen`);
+    delOne = db.prepare('DELETE FROM files WHERE path = ?');
+    delRange = db.prepare('DELETE FROM files WHERE path >= ? AND path < ?');
+    sweep = db.prepare('DELETE FROM files WHERE gen < ? AND path >= ? AND path < ?');
+    getMeta = db.prepare('SELECT v FROM meta WHERE k = ?');
+    setMeta = db.prepare('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v');
+    hasPath = db.prepare('SELECT 1 FROM files WHERE path = ?');
+  }
+  if (m.type === 'init' || m.type === 'config') {
+    cfg = m.cfg;
+    cfg.roots = cfg.roots.filter((r) => r.enabled);
+    exNames = new Set(cfg.excludeNames.map((s) => s.toLowerCase()));
+    exPaths = cfg.excludePaths.map((s) => s.toLowerCase().replace(/\\+$/, ''));
+    startWatch();
+    scanAll(false);
+  }
+  if (m.type === 'rescan') scanAll(!!m.force);
+});

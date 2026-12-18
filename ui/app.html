@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Pusula</title>
+<link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="side">
+    <div class="brand"><span class="logo"></span><div><b>Pusula</b><small id="brandSub">dosya bulucu</small></div></div>
+    <label class="sbox"><span id="sIcon"></span><input id="q" placeholder="Ara" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd></label>
+    <nav id="nav"></nav>
+    <div class="sect">KONUMLAR</div>
+    <div class="tree" id="tree"></div>
+    <div class="status" id="status"></div>
+  </aside>
+  <main class="main">
+    <header class="top"><div class="crumbs" id="crumbs"></div><div class="chips" id="chips"></div><button class="upd" id="upd" hidden><i></i><span>Güncelleme var</span></button></header>
+    <section class="content" id="content"></section>
+  </main>
+</div>
+<script src="common.js"></script>
+<script src="map.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

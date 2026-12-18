@@ -1,0 +1,29 @@
+:root {
+  --bg: #f4f4f5; --surface: #fff; --text: #18181b; --muted: #71717a; --faint: #a1a1aa;
+  --border: #e4e4e7; --hover: #f4f4f5; --accent: #2563eb; --accent-soft: #e8f0fe;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-size: 14px; color: var(--text);
+}
+* { box-sizing: border-box; }
+body { margin: 0; -webkit-font-smoothing: antialiased; user-select: none; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+.ki { display: inline-flex; flex: none; }
+.ki svg { fill: currentColor; fill-opacity: .16; }
+
+.chat-msgs { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.chat-empty { margin: auto; text-align: center; color: var(--muted); display: flex; flex-direction: column; gap: 6px; max-width: 380px; line-height: 1.5; }
+.chat-empty b { color: var(--text); font-size: 15px; }
+.msg { max-width: 86%; padding: 9px 13px; border-radius: 14px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; user-select: text; }
+.msg.user { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+.msg.bot { align-self: flex-start; background: var(--hover); border-bottom-left-radius: 4px; }
+.msg.err { background: #fef2f2; color: #b91c1c; }
+.msg .tool { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.msg .tool:first-child { margin: 0; }
+.msg .body:empty { display: none; }
+.msg code { background: #e4e4e7; padding: 1px 5px; border-radius: 5px; font-size: 12.5px; }
+.plink { display: inline-block; background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 3px 8px; margin: 2px 0; color: var(--accent); cursor: pointer; font-size: 12.5px; text-decoration: none; }
+.plink:hover { border-color: var(--accent); background: var(--accent-soft); }
+.chat-form { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--border); }
+.chat-in { flex: 1; border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; outline: none; background: #fff; }
+.chat-in:focus { border-color: var(--accent); }
+.chat-send { border: 0; background: var(--accent); color: #fff; border-radius: 12px; width: 42px; display: grid; place-items: center; }

@@ -1,0 +1,22 @@
+{
+  "name": "pusula",
+  "version": "1.0.0",
+  "description": "Hızlı dosya bulucu ve düzenleyici",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.2"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
+    "pdfjs-dist": "^6.5.438"
+  },
+  "productName": "Pusula",
+  "updateRepo": "alptug605-cyber/pusula"
+}
