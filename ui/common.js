@@ -42,51 +42,83 @@ const KIND_COLOR = { klasor: '#f5b63a', belge: '#3b82f6', gorsel: '#ec4899', vid
 const KIND_LABEL = { klasor: 'Klasör', belge: 'Belge', gorsel: 'Görsel', video: 'Video', ses: 'Ses', arsiv: 'Arşiv', kod: 'Kod', '3d': '3B', program: 'Program', diger: 'Diğer' };
 const kindIcon = (r) => `<span class="ki" style="color:${KIND_COLOR[r.kind] || KIND_COLOR.diger}">${r.is_dir ? IC.folder : IC.file}</span>`;
 
-// Asistan metni: `C:\...` biçimindeki yolları tıklanabilir yapar, **kalın** destekler.
+// ---------- dosya kartları ----------
+// Asistan metnindeki `C:\...` yolları tıklanabilir dosya kartına dönüşür: simge ya da küçük resim, ad, klasör, boyut ve tarih.
+const EXT_KIND = {};
+for (const [k, list] of Object.entries({ belge: 'pdf doc docx xls xlsx ppt pptx txt md rtf csv', gorsel: 'jpg jpeg png gif webp svg bmp tif tiff heic psd ai eps indd', video: 'mp4 mov avi mkv webm wmv m4v aep prproj', ses: 'mp3 wav flac m4a aac', arsiv: 'zip rar 7z', '3d': 'blend fbx obj glb stl max c4d', program: 'exe msi lnk' })) for (const e of list.split(' ')) EXT_KIND[e] = k;
+const fileInfo = new Map();
+function cardHtmlFor(p) {
+  const raw = p.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  const clean = raw.replace(/\\+$/, ''), i = clean.lastIndexOf('\\');
+  const name = i < 0 ? clean : clean.slice(i + 1), parent = i < 0 ? '' : clean.slice(0, i);
+  const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
+  const inf = fileInfo.get(raw);
+  const isDir = inf ? inf.is_dir : !ext;
+  const kind = isDir ? 'klasor' : EXT_KIND[ext] || 'diger';
+  const thumb = inf && inf.thumb ? `<img src="${inf.thumb}" alt="">` : (isDir ? IC.folder : IC.file);
+  const meta = !inf ? '' : !inf.exists ? 'Bu konumda bulunamadı' : isDir ? 'Klasör' : [KIND_LABEL[kind], fmtSize(inf.size), fmtDate(inf.mtime)].filter(Boolean).join(' · ');
+  return `<div class="fcard ${inf && !inf.exists ? 'gone' : ''} ${inf ? 'ready' : ''}" data-path="${p}" title="${p}"><span class="fth ${inf && inf.thumb ? 'img' : ''}" style="--c:${KIND_COLOR[kind]}">${thumb}</span><span class="fi"><b>${esc(name)}</b><small>${esc(parent)}</small><em>${esc(meta)}</em></span><span class="fa"><button class="fo" data-act="open">Aç</button><button class="fr" data-act="reveal" title="Klasörde göster">${IC.reveal}</button></span></div>`;
+}
 function rich(text) {
   return esc(text)
-    .replace(/`([^`\n]+)`/g, (m, p) => /^[A-Za-z]:\\|^\\\\/.test(p)
-      ? `<a class="plink" data-path="${p}" title="Aç · Ctrl+tık: klasörde göster">${p}</a>` : `<code>${p}</code>`)
+    .replace(/\n*`([^`\n]+)`\n*/g, (m, p) => /^[A-Za-z]:\\|^\\\\/.test(p) ? cardHtmlFor(p) : m.replace('`' + p + '`', `<code>${p}</code>`))
     .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
 }
+async function hydrateCards(root) {
+  const need = [...new Set([...root.querySelectorAll('.fcard:not(.ready)')].map((c) => c.dataset.path))].filter((p) => !fileInfo.has(p)).slice(0, 12);
+  if (need.length) { try { const res = await api.invoke('file:info', need); need.forEach((p, i) => fileInfo.set(p, res[i] || { exists: false })); } catch { return; } }
+  root.querySelectorAll('.fcard:not(.ready)').forEach((c) => { if (fileInfo.has(c.dataset.path)) c.outerHTML = cardHtmlFor(esc(c.dataset.path)); });
+}
 document.addEventListener('click', (e) => {
-  const a = e.target.closest('.plink');
-  if (!a) return;
-  const p = a.dataset.path;
-  api.invoke(e.ctrlKey ? 'reveal' : 'open', p);
+  const c = e.target.closest('.fcard,.plink');
+  if (!c || c.classList.contains('gone')) return;
+  const act = e.target.closest('[data-act]');
+  api.invoke((act && act.dataset.act === 'reveal') || e.ctrlKey ? 'reveal' : 'open', c.dataset.path);
 });
 
-const TOOL_LABEL = { search_files: 'aranıyor', recent_files: 'son dosyalara bakılıyor', list_folder: 'klasöre bakılıyor', read_file_text: 'içerik okunuyor' };
+// Tarama ve bekleme göstergesi: içinde renk akışı dönen cam küre, içine doğru süzülen yarı saydam dosyalar. Yazı yok.
+const orb = (cls = '') => `<span class="orb ${cls}" role="progressbar" aria-label="Çalışıyor">${cls.includes('mini') ? '' : '<i></i><i></i><i></i><i></i><i></i>'}</span>`;
+const loading = () => `<div class="loading">${orb()}</div>`;
+
+const TOOL_LABEL = { search_files: 'Dosyalarda arıyor', recent_files: 'Son dosyalara bakıyor', list_folder: 'Klasöre bakıyor', read_file_text: 'İçeriği okuyor' };
+const CHAT_IDEAS = ['Geçen ay hazırladığım fuar sunumu', 'En son indirdiğim PDF', 'Logo dosyalarının olduğu klasör'];
 
 // Sohbet bileşeni: bir kapsayıcıya mesaj listesi + giriş kutusu kurar.
 function createChat(root, { placeholder = 'Dosyayı tarif et…', onEscape } = {}) {
   root.innerHTML = `<div class="chat-msgs"></div>
     <form class="chat-form"><input class="chat-in" placeholder="${esc(placeholder)}" autocomplete="off"><button class="chat-send" title="Gönder">${IC.send}</button></form>`;
   const msgs = $('.chat-msgs', root), input = $('.chat-in', root);
-  let cur = null, buf = '', busy = false;
-  const empty = () => { msgs.innerHTML = `<div class="chat-empty"><b>Adını hatırlamadığın dosyayı tarif et</b><span>“Geçen ay hazırladığım fuar sunumu”, “kira sözleşmesinin PDF’i”, “logo dosyalarının olduğu klasör”…</span></div>`; };
+  let cur = null, buf = '', busy = false, hyd = null;
+  const empty = () => { msgs.innerHTML = `<div class="chat-empty">${orb('calm')}<b>Adını hatırlamadığın dosyayı tarif et</b><span>Ne olduğunu, ne zaman ya da kiminle çalıştığını yazman yeterli.</span><div class="ideas">${CHAT_IDEAS.map((t) => `<button type="button" class="idea">${esc(t)}</button>`).join('')}</div></div>`; };
   empty();
   const add = (cls, html) => { const d = document.createElement('div'); d.className = 'msg ' + cls; d.innerHTML = html; if ($('.chat-empty', msgs)) msgs.innerHTML = ''; msgs.appendChild(d); msgs.scrollTop = msgs.scrollHeight; return d; };
+  const think = (label) => `${orb('mini')}<span class="shim">${esc(label)}</span>`;
   function onEvent({ type, data }) {
     if (!cur) return;
-    if (type === 'delta') { buf += data; $('.body', cur).innerHTML = rich(buf.replace(/\n{3,}/g, '\n\n').trim()); }
-    if (type === 'tool') { $('.tool', cur).textContent = (TOOL_LABEL[data.name] || data.name) + (data.input && (data.input.query || data.input.path) ? ': ' + (data.input.query || data.input.path) : '') + '…'; }
+    if (type === 'delta') {
+      buf += data; $('.body', cur).innerHTML = rich(buf.replace(/\n{3,}/g, '\n\n').trim());
+      const t = $('.tool', cur); if (t) t.hidden = true;
+      if (!hyd) hyd = setTimeout(() => { hyd = null; hydrateCards(msgs); }, 300);
+    }
+    if (type === 'tool') { const t = $('.tool', cur); t.hidden = false; t.innerHTML = think((TOOL_LABEL[data.name] || 'Çalışıyor') + (data.input && data.input.query ? ': ' + data.input.query : '')); }
     if (type === 'done' || type === 'error') {
       $('.tool', cur).remove();
       if (type === 'error') { cur.classList.add('err'); $('.body', cur).textContent = data; }
+      hydrateCards(msgs);
       cur = null; busy = false; input.disabled = false; input.focus();
     }
     msgs.scrollTop = msgs.scrollHeight;
   }
-  root.querySelector('form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const t = input.value.trim();
+  const send = (t) => {
     if (!t || busy) return;
     add('user', esc(t));
     input.value = ''; busy = true; buf = '';
-    cur = add('bot', '<div class="body"></div><div class="tool">düşünüyor…</div>');
+    cur = add('bot', `<div class="body"></div><div class="tool">${think('Düşünüyor')}</div>`);
     api.invoke('chat:send', t);
-  });
+  };
+  root.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); send(input.value.trim()); });
+  msgs.addEventListener('click', (e) => { const b = e.target.closest('.idea'); if (b) send(b.textContent); });
   input.addEventListener('keydown', (e) => { if (e.key === 'Escape' && onEscape) onEscape(); });
-  return { onEvent, focus: () => input.focus(), ask: (t) => { input.value = t; root.querySelector('form').requestSubmit(); }, clear: () => { api.invoke('chat:reset'); empty(); } };
+  const demo = (q, text, tool) => { add('user', esc(q)); busy = true; buf = ''; cur = add('bot', `<div class="body"></div><div class="tool">${think('Düşünüyor')}</div>`); if (tool) return onEvent({ type: 'tool', data: { name: 'search_files', input: { query: tool } } }); onEvent({ type: 'delta', data: text }); onEvent({ type: 'done' }); };
+  return { demo, onEvent, focus: () => input.focus(), ask: (t) => send(t), clear: () => { api.invoke('chat:reset'); empty(); } };
 }

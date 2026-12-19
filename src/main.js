@@ -222,6 +222,19 @@ function ipc() {
   h('map:get', (dir) => workerCall('map', String(dir)));
   h('clean:scan', () => workerCall('cleanScan'));
   h('clean:run', (ids) => workerCall('cleanRun', Array.isArray(ids) ? ids.map(String) : []));
+  h('file:info', async (paths) => {
+    const out = [];
+    for (const p of (Array.isArray(paths) ? paths : []).slice(0, 12).map(String)) {
+      try {
+        const st = await fs.promises.stat(p);
+        const o = { exists: true, is_dir: st.isDirectory(), size: st.size, mtime: st.mtimeMs };
+        // Küçük resim yalnızca indeksteki dosyalar için istenir (Windows'un kendi önizlemesi).
+        if (!o.is_dir && inIndex(p)) { try { o.thumb = (await nativeImage.createThumbnailFromPath(p, { width: 96, height: 96 })).toDataURL(); } catch {} }
+        out.push(o);
+      } catch { out.push({ exists: false }); }
+    }
+    return out;
+  });
   h('upd:get', () => updater.get());
   h('upd:check', () => updater.check());
   h('upd:apply', () => updater.apply());

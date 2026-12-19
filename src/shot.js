@@ -20,6 +20,7 @@ module.exports = async ({ dir, getMain, getRadial, toggleRadial, quit }) => {
       getMain().webContents.send('test', s);
       await wait(1500);
       await snap(getMain(), s.replace(/[^a-z0-9]/gi, '_'));
+      if (process.env.PUSULA_EVAL) console.log('[eval]', s, await getMain().webContents.executeJavaScript(process.env.PUSULA_EVAL).catch((e) => 'HATA ' + e));
     }
   }
   quit();

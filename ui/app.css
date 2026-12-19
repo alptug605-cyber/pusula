@@ -152,3 +152,26 @@ h2:not(:first-child) { margin-top: 28px; }
 .top .upd:hover { background: #dbe7fd; }
 .top .upd i { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); animation: updPulse 1.8s ease-out infinite; }
 @keyframes updPulse { 0% { box-shadow: 0 0 0 0 rgba(37,99,235,.55); } 100% { box-shadow: 0 0 0 9px rgba(37,99,235,0); } }
+
+/* ---------- geçişler ---------- */
+.content > * { animation: rise .36s var(--spring) both; }
+.content > *:nth-child(2) { animation-delay: .04s; } .content > *:nth-child(3) { animation-delay: .08s; } .content > *:nth-child(4) { animation-delay: .12s; }
+.cards .card { animation: rise .4s var(--spring) both; transition: transform .22s var(--spring); }
+.cards .card:hover { transform: translateY(-3px); }
+.cards .card:nth-child(1) { animation-delay: .02s; } .cards .card:nth-child(2) { animation-delay: .05s; } .cards .card:nth-child(3) { animation-delay: .08s; } .cards .card:nth-child(4) { animation-delay: .11s; } .cards .card:nth-child(5) { animation-delay: .14s; } .cards .card:nth-child(6) { animation-delay: .17s; } .cards .card:nth-child(n+7) { animation-delay: .2s; }
+.tbl .tr:not(.th) { animation: rise .3s var(--spring) both; transition: background-color .14s; }
+.tbl .tr:nth-child(2) { animation-delay: .02s; } .tbl .tr:nth-child(3) { animation-delay: .04s; } .tbl .tr:nth-child(4) { animation-delay: .06s; } .tbl .tr:nth-child(5) { animation-delay: .08s; } .tbl .tr:nth-child(6) { animation-delay: .1s; } .tbl .tr:nth-child(7) { animation-delay: .12s; } .tbl .tr:nth-child(8) { animation-delay: .14s; } .tbl .tr:nth-child(n+9) { animation-delay: .16s; }
+.nv, .tn { transition: background-color .16s, box-shadow .16s, transform .16s var(--spring); }
+.nv:active { transform: scale(.98); }
+.dr { animation: rise .32s var(--spring) both; transition: background-color .14s; }
+.dr:nth-child(2) { animation-delay: .03s; } .dr:nth-child(3) { animation-delay: .06s; } .dr:nth-child(4) { animation-delay: .09s; } .dr:nth-child(5) { animation-delay: .12s; } .dr:nth-child(n+6) { animation-delay: .15s; }
+.db i { transform-origin: left; animation: grow .7s var(--spring) both; }
+@keyframes grow { from { transform: scaleX(0); } to { transform: none; } }
+.tb { animation: tbIn .42s var(--spring) both; animation-delay: calc(var(--i, 0) * 14ms); transition: filter .16s; }
+@keyframes tbIn { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
+.dm-stack i { transform-origin: left; animation: grow .8s var(--spring) both; }
+.row { transition: background-color .14s; }
+.status .orb.mini { margin-right: 2px; }
+.sbox { transition: box-shadow .18s, background-color .18s; }
+.sbox:focus-within { box-shadow: 0 0 0 4px rgba(37,99,235,.12), 0 2px 10px rgba(0,0,0,.06); }
+.upd { animation: rise .4s var(--spring) both; }

@@ -47,8 +47,8 @@ $('#tree').addEventListener('click', async (e) => {
 function drawStatus(s) {
   const n = (s.count || 0).toLocaleString('tr-TR');
   $('#status').innerHTML = s.scanning
-    ? `<span class="dot busy"></span><span title="${esc(s.current || '')}">İndeksleniyor · ${n} öğe</span>`
-    : s.content ? `<span class="dot busy"></span><span>Belge içerikleri okunuyor · ${(s.docs || 0).toLocaleString('tr-TR')}</span>`
+    ? `${orb('mini')}<span title="${esc(s.current || '')}">${n} öğe</span>`
+    : s.content ? `${orb('mini')}<span>${n} öğe · ${(s.docs || 0).toLocaleString('tr-TR')} belge içeriği</span>`
     : `<span class="dot"></span><span>${n} öğe · ${(s.docs || 0).toLocaleString('tr-TR')} belge içeriği</span>`;
 }
 
@@ -107,7 +107,7 @@ async function home() {
   const quick = [[k.desktop, 'Masaüstü', '#60a5fa'], [k.downloads, 'İndirilenler', '#34d399'], [k.documents, 'Belgeler', '#f5b63a'], [k.pictures, 'Resimler', '#fb7185']]
     .map(([p, l, c]) => cardHtml(p, l, '', c)).join('');
   const drives = cfg.roots.filter((r) => r.enabled).map((r) => cardHtml(r.path, rootLabel(r.path), r.network ? 'ağ sürücüsü' : 'sürücü', '#94a3b8')).join('');
-  content.innerHTML = `<h2>Hızlı erişim</h2><div class="cards">${quick}${drives}</div><h2>Son dosyalar</h2><div id="rec"><div class="empty">Yükleniyor…</div></div>`;
+  content.innerHTML = `<h2>Hızlı erişim</h2><div class="cards">${quick}${drives}</div><h2>Son dosyalar</h2><div id="rec">${loading()}</div>`;
   const rows = await api.invoke('recent', { limit: 30 });
   if (view.name === 'home') $('#rec').innerHTML = rows.length ? rowsTable(rows, true) : '<div class="empty">İndeks hazırlanıyor; ilk tarama bitince son dosyaların burada görünecek.</div>';
 }
@@ -117,7 +117,7 @@ async function folder() {
   const parts = p.replace(/\\+$/, '').split('\\');
   setCrumbs(parts.map((seg, i) => ({ label: i === 0 ? seg + '\\' : seg, path: i === 0 ? seg + '\\' : parts.slice(0, i + 1).join('\\') })));
   const tn = [...document.querySelectorAll('.tn')].find((n) => n.dataset.p === p); if (tn) tn.classList.add('on');
-  content.innerHTML = '<div class="empty">Yükleniyor…</div>';
+  content.innerHTML = loading();
   const rows = await api.invoke('listDir', p, false);
   if (view.name !== 'folder' || view.path !== p) return;
   const dirs = rows.filter((r) => r.is_dir), files = rows.filter((r) => !r.is_dir);
@@ -178,7 +178,7 @@ async function organizerView() {
     ${hist.length ? `<h2>Geçmiş</h2><div class="tbl">${hist.map((m) => mv(m, false)).join('')}</div>` : ''}`;
   const sel = () => [...content.querySelectorAll('input[data-id]:checked')].map((c) => Number(c.dataset.id));
   $('#orgRun').onclick = async () => {
-    $('#orgRun').disabled = true; $('#orgMsg').textContent = 'Dosyalar inceleniyor…';
+    $('#orgRun').disabled = true; $('#orgMsg').innerHTML = orb('mini') + ' <span class="shim">Dosyalar inceleniyor</span>';
     const r = await api.invoke('org:run');
     if (r.error) { $('#orgRun').disabled = false; $('#orgMsg').textContent = r.error; return; }
     await organizerView();
@@ -246,7 +246,7 @@ async function cleanView(msg) {
   const head = `<div class="set"><h2>Temizlik</h2>
     <p class="sub">Yalnızca kendiliğinden yeniden oluşan önbellek ve geçici dosyalar. Önce taranır; sen seçmeden hiçbir şey silinmez. Programlara, belgelere, İndirilenler’e ve kayıt defterine dokunulmaz.</p>`;
   if (!cleanData) {
-    content.innerHTML = head + '<div class="empty">Taranıyor…</div></div>';
+    content.innerHTML = head + loading() + '</div>';
     if (!cleanScan) cleanScan = api.invoke('clean:scan').finally(() => { cleanScan = null; }); // aynı anda tek tarama
     const d = await cleanScan;
     cleanData = d;
@@ -266,7 +266,7 @@ async function cleanView(msg) {
     const ids = sel(); if (!ids.length) return;
     const names = cleanData.filter((c) => ids.includes(c.id)).map((c) => '• ' + c.label + ' (' + fmtSize(c.size) + ')').join('\n');
     if (!confirm('Şunlar kalıcı olarak silinecek:\n\n' + names + '\n\nBu işlem geri alınamaz. Devam edilsin mi?')) return;
-    $('#clRun').disabled = true; $('#clScan').disabled = true; $('#clMsg').textContent = 'Temizleniyor…';
+    $('#clRun').disabled = true; $('#clScan').disabled = true; $('#clMsg').innerHTML = orb('mini');
     const r = await api.invoke('clean:run', ids);
     cleanData = null;
     cleanView(r.error ? r.error : `${fmtSize(r.freed) || '0 B'} yer açıldı, ${r.deleted.toLocaleString('tr-TR')} dosya silindi` + (r.skipped ? `, ${r.skipped.toLocaleString('tr-TR')} dosya kullanımda olduğu için atlandı.` : '.'));
@@ -301,6 +301,7 @@ api.on('nav', (v) => go({ name: v }));
 api.on('test', (s) => {
   const [a, b] = s.split(':');
   if (a === 'search') { q.value = b; view = { name: 'search', q: b }; render(); }
+  else if (a === 'chatdemo' || a === 'chatthink') { go({ name: 'assistant' }); api.invoke('recent', { limit: 40 }).then((r) => { const pdf = r.find((x) => /pdf$/i.test(x.name)) || r[0], img = r.find((x) => /(png|jpe?g)$/i.test(x.name)) || r[1]; if (a === 'chatthink') return chat.demo('fuar için gelen faturayı bulamıyorum', '', 'fuar fatura'); chat.demo('fuar için gelen faturayı bulamıyorum', 'Büyük olasılıkla şu dosya:\n\n`' + pdf.path + '`\n\nAynı gün kaydedilmiş bir görsel de var:\n\n`' + img.path + '`\n\nBulunduğu klasör:\n\n`' + pdf.parent + '`\n\nKalıcı bir klasöre taşımak isteyebilirsin. Eski yeri artık yok:\n\n`C:\\Eski\\Yer\\silinmis-dosya.pdf`'); }); }
   else if (a === 'updApply') api.invoke('upd:apply');
   else if (a === 'map' && b) go({ name: 'map', path: b + ':\\' });
   else if (a === 'folder') go({ name: 'folder', path: cfg.known[b || 'documents'] });

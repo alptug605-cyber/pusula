@@ -46,9 +46,9 @@ function drawTreemap(el, data) {
     if (w < 2 || h < 2) return '';
     const col = MAP_COL[it.kind] || MAP_COL.diger;
     const lbl = w > 52 && h > 20 ? `<b>${esc(it.name)}</b>` + (h > 38 ? `<i>${fmtSize(it.size)}</i>` : '') : '';
-    return `<div class="tb ${cls} ${it.kind === 'kucuk' ? 'hatch' : ''}" style="left:${r.x + 1}px;top:${r.y + 1}px;width:${w}px;height:${h}px;--c:${col}" data-p="${esc(it.path)}" data-d="${it.is_dir}" title="${esc(it.name)} · ${fmtSize(it.size)} · ${pct(it.size, data.size)}">${inner != null ? inner : lbl}</div>`;
+    return `<div class="tb ${cls} ${it.kind === 'kucuk' ? 'hatch' : ''}" style="--i:${Math.min(tbN++, 36)};left:${r.x + 1}px;top:${r.y + 1}px;width:${w}px;height:${h}px;--c:${col}" data-p="${esc(it.path)}" data-d="${it.is_dir}" title="${esc(it.name)} · ${fmtSize(it.size)} · ${pct(it.size, data.size)}">${inner != null ? inner : lbl}</div>`;
   };
-  let html = '';
+  let html = '', tbN = 0;
   for (const r of squarify(items, 0, 0, W, H)) {
     const it = r.it;
     if (it.is_dir && it.kids && it.kids.length && r.w > 70 && r.h > 54) {
@@ -68,7 +68,7 @@ async function mapView() {
   const parts = p.replace(/\\+$/, '').split('\\');
   setCrumbs([{ label: 'Disk haritası' }].concat(parts.map((seg, i) => ({ label: i === 0 ? seg + '\\' : seg, path: i === 0 ? seg + '\\' : parts.slice(0, i + 1).join('\\') }))));
   content.className = 'content flush';
-  if (!content.querySelector('.dm')) content.innerHTML = '<div class="empty">Hesaplanıyor…</div>';
+  if (!content.querySelector('.dm')) content.innerHTML = loading();
   const data = await api.invoke('map:get', p);
   if (seq !== mapSeq || view.name !== 'map') return;
   if (mapRO) { mapRO.disconnect(); mapRO = null; }
