@@ -10,16 +10,31 @@
 <body>
 <div class="shell">
   <aside class="side">
-    <div class="brand"><span class="logo"></span><div><b>Pusula</b><small id="brandSub">dosya bulucu</small></div></div>
     <label class="sbox"><span id="sIcon"></span><input id="q" placeholder="Ara" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd></label>
     <nav id="nav"></nav>
-    <div class="sect">KONUMLAR</div>
-    <div class="tree" id="tree"></div>
-    <div class="status" id="status"></div>
+    <div class="scroll">
+      <div class="sect" id="mineH">Klasörlerim</div>
+      <div id="mine"></div>
+      <div class="sect">Konumlar</div>
+      <div id="tree"></div>
+    </div>
+    <div class="sfoot">
+      <button class="nv" id="navSet"></button>
+      <div class="status" id="status"></div>
+    </div>
   </aside>
   <main class="main">
-    <header class="top"><div class="crumbs" id="crumbs"></div><div class="chips" id="chips"></div><button class="upd" id="upd" hidden><i></i><span>Güncelleme var</span></button></header>
-    <section class="content" id="content"></section>
+    <header class="top">
+      <button class="ibtn" id="back" title="Geri (Alt + Sol ok)" disabled></button>
+      <div class="crumbs" id="crumbs"></div>
+      <div class="tools" id="tools"></div>
+      <button class="upd" id="upd" hidden><i></i><span>Güncelleme var</span></button>
+    </header>
+    <div class="tokens" id="chips" hidden></div>
+    <div class="pane">
+      <section class="content" id="content"></section>
+      <aside class="pv" id="pv" hidden></aside>
+    </div>
   </main>
 </div>
 <script src="common.js"></script>

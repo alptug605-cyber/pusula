@@ -48,7 +48,7 @@ function fmtRow(r) {
   return `${r.is_dir ? '[klasör]' : ''}${r.path}\t${d}\t${r.is_dir ? '' : Math.round((r.size || 0) / 1024) + 'KB'}${r.snippet ? '\tiçerik: ' + r.snippet.replace(/\s+/g, ' ') : ''}`;
 }
 
-function makeAI({ getKey, getModel, search, recent, inIndex }) {
+function makeAI({ getKey, getModel, search, recent, inIndex, fake }) {
   let history = [];
   let useFallbacks = true;
 
@@ -141,7 +141,10 @@ function makeAI({ getKey, getModel, search, recent, inIndex }) {
   }
 
   // Düzenleyici: dağınık dosyalar için hedef klasör önerir. Yalnızca ad + tarih + boyut gönderilir, içerik gönderilmez.
-  async function planMoves(items, tree, targetRoot) {
+  // Düzenleme planı: yanlış yerde duran öğeler için Klasörlerim içinde hedef önerir.
+  // Modele yalnızca ad, tarih, boyut, bulunduğu yer ve (klasörse) içindeki birkaç ad gider; dosya içeriği gitmez.
+  async function planMoves(items, tree) {
+    if (fake) return fakePlan(items, tree);
     const schema = {
       type: 'object',
       properties: {
@@ -149,8 +152,8 @@ function makeAI({ getKey, getModel, search, recent, inIndex }) {
           type: 'array',
           items: {
             type: 'object',
-            properties: { id: { type: 'integer' }, folder: { type: 'string' }, reason: { type: 'string' } },
-            required: ['id', 'folder', 'reason'],
+            properties: { id: { type: 'integer' }, dest: { type: 'string' }, reason: { type: 'string' } },
+            required: ['id', 'dest', 'reason'],
             additionalProperties: false,
           },
         },
@@ -158,19 +161,38 @@ function makeAI({ getKey, getModel, search, recent, inIndex }) {
       required: ['moves'],
       additionalProperties: false,
     };
-    const list = items.map((it, i) => `${i}\t${it.name}\t${new Date(it.mtime).toISOString().slice(0, 10)}\t${Math.round(it.size / 1024)}KB\t(${it.zone})`).join('\n');
+    const list = items.map((it, i) => [i, it.is_dir ? 'klasör' : 'dosya', it.name, new Date(it.mtime).toISOString().slice(0, 10), it.is_dir ? `${it.count} öğe` : `${Math.max(1, Math.round(it.size / 1024))} KB`, it.where, it.is_dir && it.kids ? 'içinde: ' + it.kids.join(' | ') : ''].join('\t')).join('\n');
     const msg = await client().messages.create({
       model: getModel(),
       max_tokens: 16000,
-      output_config: { effort: 'low', format: { type: 'json_schema', schema } },
-      system: `Bir dosya düzenleme ajanısın. Dağınık duran dosyalar için "${targetRoot}" altında hedef klasör önerirsin.
-Kurallar: "folder" hedef köke göre GÖRELİ yoldur (ör. "Faturalar\\2026"), en fazla 3 seviye. Önce mevcut klasörleri kullan; yoksa kısa, Türkçe, anlaşılır yeni klasör adı öner. Aynı türden dosyaları aynı klasörde topla. Nereye ait olduğundan emin olmadığın dosyayı listeye HİÇ ekleme (yerinde kalsın). Kurulum dosyaları (.exe/.msi) için "Kurulum Dosyaları" kullan. "reason" tek kısa Türkçe cümle.`,
-      messages: [{ role: 'user', content: `Mevcut klasör yapısı (${targetRoot}):\n${tree || '(boş)'}\n\nDüzenlenecek dosyalar (id, ad, tarih, boyut, bulunduğu yer):\n${list}` }],
+      output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
+      system: `Bir dosya düzenleme ajanısın. Kullanıcının kendi kurduğu bir klasör düzeni var. Yanlış yerde duran dosya ve klasörler için bu düzendeki doğru klasörü önerirsin.
+
+Kurallar:
+- "dest", verilen üst klasörlerden biriyle başlayan, ters eğik çizgiyle ayrılmış göreli klasör yoludur (ör. "11 Finans ve İdari\\Faturalar\\2026\\12 Aralık"). Üst klasör adını listedeki haliyle, harfi harfine yaz.
+- Önce mevcut alt klasörleri kullan. Uygun alt klasör yoksa mevcut bir klasörün altına, oradaki adlandırma biçimine uyan kısa bir yeni alt klasör önerebilirsin. Yeni üst klasör açma.
+- Yıla ya da aya göre düzenlenmiş yerlerde öğenin tarihine uyan yılı ve ayı seç.
+- Nereye ait olduğundan emin değilsen o öğeyi listeye hiç ekleme. Yanlış yere taşımaktansa yerinde bırakmak daha iyidir.
+- Bir öğe zaten doğru yerdeyse ekleme.
+- "reason" tek kısa Türkçe cümle: neden o klasör.`,
+      messages: [{ role: 'user', content: `Klasör düzeni:\n${tree || '(boş)'}\n\nYeri sorgulanan öğeler (id, tür, ad, tarih, boyut, şu anki yeri, klasörse içindekilerden örnek):\n${list}` }],
     });
     if (msg.stop_reason === 'refusal') throw new Error('Model isteği yanıtlamadı.');
-    if (msg.stop_reason === 'max_tokens') throw new Error('Plan çok uzun oldu; daha az dosyayla tekrar denenecek.');
+    if (msg.stop_reason === 'max_tokens') throw new Error('Plan çok uzun oldu; daha az öğeyle tekrar denenecek.');
     const t = msg.content.find((b) => b.type === 'text');
     return JSON.parse(t.text).moves;
+  }
+  // Yalnızca geliştirme testi (PUSULA_FAKE_AI): ağa çıkmadan, basit kurallarla plan üretir.
+  function fakePlan(items, tree) {
+    const tops = tree.split('\n').filter((l) => !l.includes('\\'));
+    const pick = (re) => tops.find((t) => re.test(t));
+    return items.map((it, id) => {
+      const y = new Date(it.mtime).getFullYear();
+      if (/fatura|invoice/i.test(it.name)) return { id, dest: `${pick(/finans/i)}\\Faturalar\\${y}`, reason: 'Fatura belgesi.' };
+      if (/\.(png|jpe?g)$/i.test(it.name)) return { id, dest: `${pick(/g[öo]rsel/i)}\\Karışık`, reason: 'Görsel dosyası.' };
+      if (it.is_dir && /katalog/i.test(it.name)) return { id, dest: `${pick(/katalog/i)}\\Kataloglar`, reason: 'Katalog klasörü.' };
+      return null;
+    }).filter((m) => m && !m.dest.startsWith('undefined'));
   }
 
   return { chat, planMoves, explain, reset: () => { history = []; } };

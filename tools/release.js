@@ -16,7 +16,7 @@ const files = [{ path: 'package.json', text: fs.readFileSync(path.join(root, 'pa
 for (const dir of ['src', 'ui']) {
   for (const name of fs.readdirSync(path.join(root, dir)).sort()) {
     const p = path.join(root, dir, name);
-    if (fs.statSync(p).isFile()) files.push({ path: `${dir}/${name}`, text: fs.readFileSync(p, 'utf8') });
+    if (fs.statSync(p).isFile() && /\.(js|html|css|json)$/.test(name)) files.push({ path: `${dir}/${name}`, text: fs.readFileSync(p, 'utf8') });
   }
 }
 fs.mkdirSync(out, { recursive: true });

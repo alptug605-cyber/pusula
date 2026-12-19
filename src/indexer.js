@@ -315,7 +315,7 @@ port.on('message', (e) => {
     exNames = new Set(cfg.excludeNames.map((s) => s.toLowerCase()));
     exPaths = cfg.excludePaths.map((s) => s.toLowerCase().replace(/\\+$/, ''));
     startWatch();
-    scanAll(false);
+    if (!cfg.noScan) scanAll(false); // noScan: yalnızca geliştirme testlerinde
   }
-  if (m.type === 'rescan') scanAll(!!m.force);
+  if (m.type === 'rescan' && (m.force || !cfg.noScan)) scanAll(!!m.force);
 });

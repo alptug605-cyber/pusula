@@ -5,212 +5,250 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
 <link rel="stylesheet" href="common.css">
 <style>
+  /* Hızlı menü: ekranın ortasında açılan disk ve ondan geçilen arama / asistan paneli. */
   html, body { background: transparent; height: 100%; overflow: hidden; }
   #stage { position: absolute; inset: 0; }
-  /* ---- radyal ---- */
+
+  /* ---- disk ---- */
   #radial { position: absolute; inset: 0; cursor: none; opacity: 0; }
-  #radial.open { animation: pop .17s cubic-bezier(.2,.9,.3,1.15) .05s both; }
-  @keyframes pop { from { opacity: 0; transform: scale(.88); } to { opacity: 1; transform: scale(1); } }
+  #radial.open { animation: discIn .26s var(--ease) .04s both; }
+  @keyframes discIn { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
   #wheel { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
-  .disc { position: absolute; left: -128px; top: -128px; width: 256px; height: 256px; border-radius: 50%; background: linear-gradient(145deg, rgba(255,255,255,.95), rgba(236,240,250,.9)); border: 1.5px solid rgba(255,255,255,.9); box-shadow: 0 18px 50px rgba(0,0,0,.28), 0 2px 8px rgba(0,0,0,.1), inset 0 1px 0 #fff, inset 0 -18px 30px rgba(37,99,235,.06); }
-  .ptr { position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(37,99,235,.2); pointer-events: none; }
-  .wedge { transition: transform .22s var(--spring) !important; }
-  .wedge { position: absolute; left: -128px; top: -128px; width: 256px; height: 256px; border-radius: 50%; background: conic-gradient(from -22.5deg, rgba(37,99,235,.16) 0 45deg, transparent 45deg); transition: transform .12s ease-out; pointer-events: none; mask: radial-gradient(circle, transparent 44px, #000 45px); }
-  .wedge.none { opacity: 0; }
-  .hub { position: absolute; left: -40px; top: -40px; width: 80px; height: 80px; border-radius: 50%; background: rgba(255,255,255,.95); border: 4px solid var(--accent); display: grid; place-items: center; color: var(--accent); }
-  .hub svg { width: 26px; height: 26px; }
-  .it { position: absolute; width: 50px; height: 50px; margin: -25px; border-radius: 15px; background: linear-gradient(160deg, rgba(255,255,255,.95), rgba(255,255,255,.72)); border: 1.5px solid rgba(255,255,255,.95); display: grid; place-items: center; color: #27272a; transition: transform .1s, border-color .1s, color .1s; box-shadow: 0 2px 6px rgba(0,0,0,.08); }
-  .it svg { width: 22px; height: 22px; }
-  .it.on { border-color: var(--accent); color: var(--accent); transform: scale(1.2); box-shadow: 0 8px 22px rgba(37,99,235,.28); }
-  .it { transition: transform .26s var(--pop), border-color .16s, color .16s, opacity .2s, box-shadow .2s; }
-  #wheel.has .it:not(.on) { opacity: .62; } #wheel.has .lb:not(.on) { opacity: .7; }
-  .lb { transition: background .16s, color .16s, opacity .2s, transform .26s var(--pop); }
-  .lb.on { transform: translate(var(--tx), -50%) scale(1.06); box-shadow: 0 6px 18px rgba(37,99,235,.3); }
-  #radial.open .it, #radial.open .lb { animation: itIn .42s var(--pop) both; animation-delay: calc(60ms + var(--d) * 22ms); }
-  @keyframes itIn { from { opacity: 0; scale: .5; } to { opacity: 1; scale: 1; } }
-  .hub svg { transition: transform .22s var(--pop); } .hub.sw svg { animation: hubSw .24s var(--pop); }
-  @keyframes hubSw { from { transform: scale(.55); opacity: .2; } to { transform: none; opacity: 1; } }
-  .disc::after { content: ""; position: absolute; inset: -14px; border-radius: 50%; background: conic-gradient(from 0deg, rgba(96,165,250,.5), rgba(167,139,250,.45), rgba(244,114,182,.4), rgba(52,211,153,.4), rgba(96,165,250,.5)); filter: blur(22px); z-index: -1; animation: orbSpin 14s linear infinite; }
-  .lb { position: absolute; white-space: nowrap; background: linear-gradient(160deg, rgba(255,255,255,.98), rgba(240,243,250,.96)); border: 1px solid rgba(255,255,255,.9); color: #27272a; padding: 6px 13px; border-radius: 99px; font-weight: 550; font-size: 14.5px; box-shadow: 0 2px 8px rgba(0,0,0,.12); transform: translate(var(--tx), -50%); transition: background .1s, color .1s; }
-  .lb.on { background: var(--accent); color: #fff; }
-  .hint { display: none; position: absolute; left: 50%; top: calc(50% + 282px); transform: translateX(-50%); background: rgba(255,255,255,.97); border: 1px solid rgba(255,255,255,.9); border-radius: 99px; padding: 7px 16px; color: var(--muted); font-size: 12.5px; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.12); }
-  .hint b { color: var(--text); font-weight: 600; }
-  /* ---- panel (arama / liste / sohbet) ---- */
-  #panel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 660px; max-height: 580px; background: linear-gradient(170deg, rgba(255,255,255,.93), rgba(246,248,253,.86)); border: 1.5px solid rgba(255,255,255,.95); border-radius: 20px; box-shadow: 0 24px 60px rgba(0,0,0,.28), 0 2px 8px rgba(0,0,0,.08); display: flex; flex-direction: column; overflow: hidden; }
-  #panel:not([hidden]) { animation: panelIn .3s var(--spring) both; }
-  @keyframes panelIn { from { opacity: 0; transform: translate(-50%, -48%) scale(.96); } to { opacity: 1; transform: translate(-50%, -50%); } }
-  .r { animation: rise .26s var(--spring) both; transition: background-color .12s; position: relative; }
-  .r:nth-child(2) { animation-delay: .02s; } .r:nth-child(3) { animation-delay: .04s; } .r:nth-child(4) { animation-delay: .06s; } .r:nth-child(5) { animation-delay: .08s; } .r:nth-child(n+6) { animation-delay: .1s; }
+  .disc { position: absolute; left: -172px; top: -172px; width: 344px; height: 344px; border-radius: 50%; background: linear-gradient(180deg, rgba(255, 255, 255, .97), rgba(245, 245, 248, .95)); box-shadow: 0 0 0 .5px rgba(0, 0, 0, .16), 0 30px 80px rgba(0, 0, 0, .3), 0 4px 12px rgba(0, 0, 0, .1), inset 0 1px 0 #fff; }
+  /* Seçimi gösteren yumuşak leke: seçilen öğenin arkasına kayar. */
+  .halo { position: absolute; left: -41px; top: -33px; width: 82px; height: 82px; border-radius: 22px; background: var(--accent-soft); opacity: 0; transform: scale(.7); transition: transform .28s var(--spring), opacity .16s; pointer-events: none; }
+  .halo.on { opacity: 1; }
+  .hub { position: absolute; left: -31px; top: -31px; width: 62px; height: 62px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .12), 0 2px 8px rgba(0, 0, 0, .1); display: grid; place-items: center; color: var(--label2); transition: box-shadow .2s, color .2s; }
+  .hub.home { color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px var(--accent-soft); }
+  .hub svg { width: 24px; height: 24px; }
+  .hub.sw svg { animation: hubSw .26s var(--spring); }
+  @keyframes hubSw { from { transform: scale(.5); opacity: 0; } to { transform: none; opacity: 1; } }
+  .ptr { position: absolute; left: -3px; top: -3px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); opacity: .55; pointer-events: none; }
+  .it { position: absolute; width: 84px; margin: -23px 0 0 -42px; display: flex; flex-direction: column; align-items: center; gap: 5px; pointer-events: none; }
+  .it .ic { width: 46px; height: 46px; border-radius: 50%; background: rgba(118, 118, 128, .12); display: grid; place-items: center; color: var(--label); transition: transform .28s var(--spring), background-color .16s, color .16s, box-shadow .2s; }
+  .it .ic svg { width: 21px; height: 21px; }
+  .it span { font-size: 11px; color: var(--label2); max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color .16s; }
+  .it.on .ic { background: var(--accent); color: #fff; transform: scale(1.1); box-shadow: 0 6px 16px rgba(0, 122, 255, .35); }
+  .it.on span { color: var(--label); font-weight: 600; }
+  #radial.open .it { animation: itIn .4s var(--spring) both; animation-delay: calc(50ms + var(--d) * 18ms); }
+  @keyframes itIn { from { opacity: 0; scale: .6; } to { opacity: 1; scale: 1; } }
+
+  /* ---- panel (arama / liste / asistan) ---- */
+  #panel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 760px; height: 500px; background: rgba(251, 251, 253, .98); border-radius: var(--r5); box-shadow: var(--pop); display: flex; flex-direction: column; overflow: hidden; }
+  #panel:not([hidden]) { animation: panelIn .28s var(--ease) both; }
+  @keyframes panelIn { from { opacity: 0; transform: translate(-50%, -49%) scale(.97); } to { opacity: 1; transform: translate(-50%, -50%); } }
+  .pin { display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 14px 0 18px; border-bottom: .5px solid var(--sep); color: var(--label2); flex: none; }
+  .pin > span svg { width: 20px; height: 20px; }
+  .pin input { flex: 1; border: 0; outline: 0; font: 400 20px var(--font-d); letter-spacing: -.01em; background: none; color: var(--label); min-width: 0; }
+  .pin input::placeholder { color: var(--label3); }
+  .seg { display: inline-flex; background: var(--fill); border-radius: 7px; padding: 2px; flex: none; }
+  .seg button { height: 22px; border: 0; background: none; padding: 0 12px; border-radius: 5.5px; color: var(--label); font-size: 12px; }
+  .seg button.on { background: #fff; font-weight: 500; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .06), 0 2px 5px rgba(0, 0, 0, .14); }
+  #toks { display: flex; gap: 6px; padding: 8px 16px; border-bottom: .5px solid var(--sep); flex: none; }
+  .cols { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 300px; min-height: 0; }
+  #list { overflow-y: auto; padding: 6px 8px; position: relative; min-height: 0; }
+  .lh { padding: 8px 10px 4px; color: var(--label2); font-size: 11px; font-weight: 600; }
+  .r { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 10px; align-items: center; height: 44px; padding: 0 10px 0 8px; border-radius: var(--r2); animation: rise .22s var(--ease) both; }
+  .r:nth-child(3) { animation-delay: .014s; } .r:nth-child(4) { animation-delay: .028s; } .r:nth-child(5) { animation-delay: .042s; } .r:nth-child(n+6) { animation-delay: .056s; }
   #list.still .r { animation: none; }
-  .r.on::before { content: ""; position: absolute; left: 2px; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: var(--accent); }
-  .r .ki { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: color-mix(in srgb, currentColor 13%, #fff); }
-  .lh { padding: 8px 14px 4px; color: var(--faint); font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
-  .pin { display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--border); color: var(--muted); }
-  .pin input { flex: 1; border: 0; outline: 0; font-size: 18px; background: none; color: var(--text); }
-  .tabs { display: flex; gap: 4px; }
-  .tab { border: 0; background: none; border-radius: 9px; padding: 5px 10px; color: var(--muted); font-size: 12.5px; }
-  .tab.on { background: var(--hover); color: var(--text); font-weight: 600; }
-  #list { overflow-y: auto; padding: 6px; max-height: 470px; position: relative; }
-  .r { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto 30px; gap: 12px; align-items: center; padding: 8px 12px; border-radius: 12px; }
-  .r.on { background: var(--accent-soft); }
-  .r .t { min-width: 0; } .r .t b { display: block; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .r .t small { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-  .r .m { color: var(--faint); font-size: 12px; white-space: nowrap; }
-  .r .rv { border: 0; background: none; color: var(--faint); border-radius: 8px; width: 28px; height: 28px; display: grid; place-items: center; }
-  .r .rv:hover { background: #fff; color: var(--text); }
-  .none { color: var(--muted); text-align: center; padding: 28px 10px; line-height: 1.6; }
-  .foot { display: flex; gap: 14px; padding: 9px 16px; border-top: 1px solid var(--border); color: var(--faint); font-size: 12px; }
-  .foot kbd { font: 11px "Segoe UI"; border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; margin-right: 4px; background: #fafafa; }
-  #chatBox { display: flex; flex-direction: column; height: 500px; }
-  [hidden] { display: none !important; }
+  .r .t { min-width: 0; }
+  .r .t b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .r .t small { display: block; color: var(--label2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .r .t small.snip { direction: ltr; }
+  .r .m { color: var(--label3); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .r.on { background: var(--accent); color: #fff; }
+  .r.on .t small, .r.on .m { color: rgba(255, 255, 255, .8); }
+  .r.on .ki.tile { background: rgba(255, 255, 255, .2); color: #fff; }
+  .none { color: var(--label2); text-align: center; padding: 56px 20px; line-height: 1.6; }
+  .none b { display: block; color: var(--label); font: 600 15px var(--font-d); }
+  #side { border-left: .5px solid var(--sep); display: flex; flex-direction: column; min-height: 0; background: #fff; }
+  #side .pv-img { height: 170px; }
+  #side .pv-a { display: none; }
+  #side .pv-t { max-height: 96px; }
+  #side .hint { margin: auto; color: var(--label3); font-size: 12px; text-align: center; padding: 20px; line-height: 1.6; }
+  .foot { display: flex; gap: 14px; align-items: center; height: 32px; padding: 0 16px; border-top: .5px solid var(--sep); color: var(--label2); font-size: 11px; flex: none; }
+  .foot kbd { font: 500 10.5px var(--font); color: var(--label2); border-radius: 4px; padding: 1px 5px; background: var(--fill2); margin-right: 5px; }
+  #chatBox { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 </style>
 </head>
 <body>
 <div id="stage">
   <div id="radial">
-    <div id="wheel"><div class="disc"></div><div class="wedge none" id="wedge"></div><div class="hub" id="hub"></div><div class="ptr" id="ptr"></div></div>
-    <div class="hint" id="hint"></div>
+    <div id="wheel"><div class="disc"></div><div class="halo" id="halo"></div><div class="hub home" id="hub"></div><div class="ptr" id="ptr"></div></div>
   </div>
   <div id="panel" hidden>
     <div class="pin"><span id="pIcon"></span><input id="pq" autocomplete="off" spellcheck="false">
-      <div class="tabs"><button class="tab" data-m="search">Ara</button><button class="tab" data-m="chat">Asistan</button></div></div>
-    <div id="list"></div>
+      <div class="seg"><button class="tab" data-m="search">Ara</button><button class="tab" data-m="chat">Asistan</button></div></div>
+    <div id="toks" hidden></div>
+    <div class="cols" id="cols"><div id="list"></div><div id="side"></div></div>
     <div id="chatBox" hidden></div>
     <div class="foot" id="foot"></div>
   </div>
 </div>
 <script src="common.js"></script>
 <script>
-const R_IT = 128, R_LB = 172;
-let known = {};
-const ITEMS = [
-  { id: 'search', label: 'Ara', ic: IC.search },
-  { id: 'chat', label: 'Asistan', ic: IC.chat },
-  { id: 'recent', label: 'Son dosyalar', ic: IC.clock },
-  { id: 'downloads', label: 'İndirilenler', ic: IC.down },
-  { id: 'app', label: 'Pusula’yı aç', ic: IC.app },
-  { id: 'documents', label: 'Belgeler', ic: IC.file },
-  { id: 'desktop', label: 'Masaüstü', ic: IC.desk },
-  { id: 'organizer', label: 'Düzenleyici', ic: IC.wand },
-];
-const wheel = $('#wheel'), wedge = $('#wedge'), radial = $('#radial'), panel = $('#panel');
-const pq = $('#pq'), list = $('#list'), chatBox = $('#chatBox');
-let sel = 0, mode = 'radial', rows = [], rsel = 0, seq = 0, chat = null, listTitle = '', shown = false;
+const R_IT = 114;
+const wheel = $('#wheel'), halo = $('#halo'), hub = $('#hub'), radial = $('#radial'), panel = $('#panel'), ptr = $('#ptr');
+const pq = $('#pq'), list = $('#list'), side = $('#side'), toks = $('#toks'), chatBox = $('#chatBox');
+let known = {}, folders = [], items = [], itemsKey = '';
+let sel = 0, mode = 'radial', rows = [], rsel = 0, seq = 0, chat = null, shown = false;
+let listTitle = '', loader = null, stack = [], off = [], keepStill = false;
 
-$('#hub').innerHTML = IC.search;
-ITEMS.forEach((it, i) => {
-  const a = (i * 45 - 90) * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
-  const b = document.createElement('div'); b.className = 'it'; b.dataset.i = i; b.innerHTML = it.ic; b.style.setProperty('--d', i);
-  b.style.left = cos * R_IT + 'px'; b.style.top = sin * R_IT + 'px';
-  const l = document.createElement('div'); l.className = 'lb'; l.dataset.i = i; l.textContent = it.label;
-  l.style.left = cos * R_LB + 'px'; l.style.top = sin * R_LB * (Math.abs(cos) < .01 ? 1.16 : 1) + 'px';
-  l.style.setProperty('--d', i + 1);
-  l.style.setProperty('--tx', Math.abs(cos) < .01 ? '-50%' : cos > 0 ? '0%' : '-100%');
-  wheel.append(b, l);
-});
+// ---------- disk ----------
+// Ayarlardaki sekiz öğeyi (hazır eylem ya da klasör) simge ve etiketle çözer.
+function resolve(s) {
+  if (typeof s === 'object' && s && s.path) return { id: 'folder', path: s.path, label: s.label || s.path.split('\\').pop(), ic: IC.folder };
+  const it = RADIAL_ITEMS[s] || RADIAL_ITEMS.search;
+  return { id: RADIAL_ITEMS[s] ? s : 'search', label: it.label, ic: IC[it.ic] };
+}
+function build(radialCfg) {
+  const key = JSON.stringify(radialCfg);
+  if (key === itemsKey) return;
+  itemsKey = key; items = radialCfg.map(resolve);
+  wheel.querySelectorAll('.it').forEach((n) => n.remove());
+  items.forEach((it, i) => {
+    const a = (i * 45 - 90) * Math.PI / 180;
+    const b = document.createElement('div'); b.className = 'it'; b.dataset.i = i; b.style.setProperty('--d', i);
+    b.style.left = Math.cos(a) * R_IT + 'px'; b.style.top = Math.sin(a) * R_IT + 'px';
+    b.innerHTML = `<div class="ic">${it.ic}</div><span>${esc(it.label)}</span>`;
+    wheel.insertBefore(b, ptr);
+  });
+}
 function setSel(i, show = true) {
   sel = ((i % 8) + 8) % 8;
-  wedge.classList.toggle('none', !show);
-  wedge.style.transform = `rotate(${sel * 45}deg)`;
-  wheel.querySelectorAll('.it,.lb').forEach((n) => n.classList.toggle('on', show && Number(n.dataset.i) === sel));
-  wheel.classList.toggle('has', show);
-  const key = show ? sel : -1, hub = $('#hub');
-  if (hub.dataset.k !== String(key)) { hub.dataset.k = key; hub.innerHTML = show ? ITEMS[sel].ic : IC.search; hub.classList.remove('sw'); void hub.offsetWidth; hub.classList.add('sw'); }
+  wheel.querySelectorAll('.it').forEach((n) => n.classList.toggle('on', show && Number(n.dataset.i) === sel));
+  const a = (sel * 45 - 90) * Math.PI / 180;
+  halo.classList.toggle('on', show);
+  halo.style.transform = show ? `translate(${Math.cos(a) * R_IT}px, ${Math.sin(a) * R_IT}px)` : 'scale(.7)';
+  hub.classList.toggle('home', !show);
+  const key = show ? sel : -1;
+  if (hub.dataset.k !== String(key)) { hub.dataset.k = key; hub.innerHTML = show && items[sel] ? items[sel].ic : IC.search; hub.classList.remove('sw'); void hub.offsetWidth; hub.classList.add('sw'); }
 }
 
-// İmleç gizlidir. Fareyi hangi yöne hareket ettirirsen o yöndeki öğe seçilir (sağa = sağdaki, sola = soldaki).
-// Sanal bir işaretçi merkezden başlar; tıkla ya da Enter ile seçileni çalıştır.
-const ptr = $('#ptr');
+// İmleç gizlidir. Fareyi hangi yöne itersen o yöndeki öğe seçilir; ortada kalırsan arama seçilidir.
 let vx = 0, vy = 0, skipMove = true;
-function resetPtr() { vx = vy = 0; skipMove = true; ptr.style.transform = ''; setSel(0, false); wheel.querySelector('.hub').style.boxShadow = '0 0 0 6px rgba(37,99,235,.18)'; }
+const far = () => Math.hypot(vx, vy) >= 30;
+function resetPtr() { vx = vy = 0; skipMove = true; ptr.style.transform = ''; setSel(0, false); }
 function lockPointer() { try { const p = radial.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch {} }
 radial.addEventListener('mousemove', (e) => {
   if (mode !== 'radial') return;
   if (skipMove) { skipMove = false; return; } // gösterim anındaki sıçramayı yok say
   vx += e.movementX; vy += e.movementY;
-  const d = Math.hypot(vx, vy), MAX = 92;
+  const d = Math.hypot(vx, vy), MAX = 96;
   if (d > MAX) { vx *= MAX / d; vy *= MAX / d; }
   ptr.style.transform = `translate(${vx}px, ${vy}px)`;
-  const far = Math.hypot(vx, vy) >= 30;
-  wheel.querySelector('.hub').style.boxShadow = far ? '' : '0 0 0 6px rgba(37,99,235,.18)';
-  if (!far) return setSel(0, false); // merkez = Ara
+  if (!far()) return setSel(0, false);
   setSel(Math.round((Math.atan2(vx, -vy) * 180 / Math.PI) / 45));
 });
-radial.addEventListener('click', () => activate(Math.hypot(vx, vy) < 30 ? 'search' : ITEMS[sel].id));
+radial.addEventListener('click', () => activate(far() ? items[sel] : { id: 'search' }));
 radial.addEventListener('contextmenu', (e) => { e.preventDefault(); api.invoke('radial:hide'); });
 document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && mode === 'radial' && shown && document.hasFocus()) api.invoke('radial:hide'); }); // Esc kilidi bırakır = kapat
-radial.addEventListener('wheel', (e) => { setSel(sel + (e.deltaY > 0 ? 1 : -1)); const a = (sel * 45 - 90) * Math.PI / 180; vx = Math.cos(a) * 70; vy = Math.sin(a) * 70; ptr.style.transform = `translate(${vx}px, ${vy}px)`; });
+radial.addEventListener('wheel', (e) => { setSel(sel + (e.deltaY > 0 ? 1 : -1)); const a = (sel * 45 - 90) * Math.PI / 180; vx = Math.cos(a) * 72; vy = Math.sin(a) * 72; ptr.style.transform = `translate(${vx}px, ${vy}px)`; });
 
+// ---------- panel ----------
 function showMode(m) {
   mode = m;
   radial.hidden = m !== 'radial'; panel.hidden = m === 'radial';
   if (m === 'radial') { resetPtr(); lockPointer(); return; }
   if (document.pointerLockElement) document.exitPointerLock();
   const isChat = m === 'chat';
-  list.hidden = isChat; chatBox.hidden = !isChat; pq.parentElement.querySelector('#pq').hidden = isChat;
+  $('#cols').hidden = isChat; chatBox.hidden = !isChat; pq.hidden = isChat; if (isChat) toks.hidden = true;
   $('#pIcon').innerHTML = isChat ? IC.chat : IC.search;
+  if (isChat && !$('#pTitle')) pq.insertAdjacentHTML('afterend', '<b id="pTitle" style="flex:1;font:600 15px var(--font-d);color:var(--label)">Asistan</b>');
+  const pt = $('#pTitle'); if (pt) pt.hidden = !isChat;
   panel.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.m === (isChat ? 'chat' : 'search')));
-  $('#foot').innerHTML = isChat ? '<span><kbd>Enter</kbd>gönder</span><span><kbd>Tab</kbd>aramaya geç</span><span><kbd>Esc</kbd>geri</span>'
-    : '<span><kbd>↑↓</kbd>seç</span><span><kbd>Enter</kbd>aç</span><span><kbd>Ctrl Enter</kbd>klasörde göster</span><span><kbd>Tab</kbd>asistan</span><span><kbd>Esc</kbd>geri</span>';
+  $('#foot').innerHTML = isChat ? '<span><kbd>Enter</kbd>Gönder</span><span><kbd>Tab</kbd>Aramaya geç</span><span><kbd>Esc</kbd>Geri</span>'
+    : '<span><kbd>↑↓</kbd>Seç</span><span><kbd>Enter</kbd>Aç</span><span><kbd>Ctrl Enter</kbd>Klasörde göster</span><span><kbd>Tab</kbd>Asistan</span><span><kbd>Esc</kbd>Geri</span>';
   if (isChat) { if (!chat) chat = createChat(chatBox, { onEscape: () => showMode('radial') }); chat.focus(); }
   else pq.focus();
 }
-panel.querySelector('.tabs').addEventListener('click', (e) => { const t = e.target.closest('.tab'); if (t) { if (t.dataset.m === 'search') startSearch(pq.value); else showMode('chat'); } });
+panel.querySelector('.seg').addEventListener('click', (e) => { const t = e.target.closest('.tab'); if (t) { if (t.dataset.m === 'search') startSearch(pq.value); else showMode('chat'); } });
 
-let keepStill = false, recentMode = false;
-function drawRows() {
-  if (!rows.length) { list.innerHTML = `<div class="none">${pq.value.trim() ? 'Sonuç yok. <b>Tab</b> ile asistana tarif edebilirsin.' : (listTitle ? 'Burada dosya yok.' : '')}</div>`; return; }
-  list.classList.toggle('still', keepStill); keepStill = false;
-  list.innerHTML = (recentMode ? '<div class="lh">Son dosyalar</div>' : '') + rows.map((r, i) => `<div class="r ${i === rsel ? 'on' : ''}" data-i="${i}">${kindIcon(r)}<div class="t"><b>${esc(r.name)}</b><small ${r.snippet ? 'style="direction:ltr"' : ''}>${r.snippet ? 'içerikte: ' + esc(r.snippet) : '&lrm;' + esc(r.parent)}</small></div><span class="m">${fmtDate(r.mtime)}</span><button class="rv" title="Klasörde göster">${IC.reveal}</button></div>`).join('');
-  // scrollIntoView tüm pencereyi de kaydırıp paneli ortadan oynatıyordu; yalnızca liste kaydırılır.
-  const on = list.querySelector('.r.on');
-  if (on) { const t = on.offsetTop, b = t + on.offsetHeight; if (t < list.scrollTop) list.scrollTop = Math.max(0, t - 34); else if (b > list.scrollTop + list.clientHeight) list.scrollTop = b - list.clientHeight + 6; }
+// Seçili sonucun önizlemesi panelin sağ sütununda gösterilir.
+let pvT = null, pvSeq = 0, pvPath = null;
+function queuePreview() {
+  clearTimeout(pvT);
+  const r = mode === 'search' ? rows[rsel] : null;
+  if (!r) { pvSeq++; pvPath = null; side.innerHTML = '<div class="hint">Bir sonuç seçince<br>önizlemesi burada görünür</div>'; return; }
+  if (r.path === pvPath) return;
+  pvT = setTimeout(async () => { const s = ++pvSeq; const o = await api.invoke('file:preview', r.path); if (s !== pvSeq || mode !== 'search' || !rows[rsel] || rows[rsel].path !== r.path) return; pvPath = r.path; side.innerHTML = previewHtml(o); }, 120);
 }
+function drawRows() {
+  queuePreview();
+  list.classList.toggle('still', keepStill); keepStill = false;
+  if (!rows.length) { list.innerHTML = pq.value.trim() ? '<div class="none"><b>Sonuç yok</b><kbd>Tab</kbd> ile asistana tarif edebilirsin.</div>' : listTitle ? '<div class="none">Burada bir şey yok.</div>' : ''; return; }
+  list.innerHTML = (listTitle ? `<div class="lh">${esc(listTitle)}</div>` : '') + rows.map((r, i) => `<div class="r ${i === rsel ? 'on' : ''}" data-i="${i}">${kindIcon(r, true)}<div class="t"><b>${esc(r.name)}</b><small ${r.snippet ? 'class="snip"' : ''}>${r.snippet ? esc(r.snippet) : '&lrm;' + esc(r.parent)}</small></div><span class="m">${fmtDate(r.opened || r.mtime)}</span></div>`).join('');
+  // scrollIntoView tüm pencereyi de kaydırıp paneli ortadan oynatır; yalnızca liste kaydırılır.
+  const on = list.querySelector('.r.on');
+  if (on) { const t = on.offsetTop, b = t + on.offsetHeight; if (t < list.scrollTop + 30) list.scrollTop = Math.max(0, t - 36); else if (b > list.scrollTop + list.clientHeight) list.scrollTop = b - list.clientHeight + 6; }
+}
+function drawToks(chips) {
+  toks.hidden = !chips.length;
+  toks.innerHTML = chips.map((c) => `<button class="tok" data-off="${esc(c.id)}" title="Bu süzgeci kaldır">${esc(c.label)}<i>×</i></button>`).join('');
+}
+toks.addEventListener('click', (e) => { const t = e.target.closest('[data-off]'); if (t) { off.push(t.dataset.off); runQuery(); pq.focus(); } });
+
 async function runQuery() {
   const t = pq.value.trim(), s = ++seq;
-  if (!t) { if (!listTitle) showRecent(); return; }
-  listTitle = ''; recentMode = false;
-  const res = await api.invoke('search', t, { limit: 40 });
-  if (s !== seq) return;
-  rows = res; rsel = 0; drawRows();
+  if (!t) { drawToks([]); return loader ? reload() : showRecent(); }
+  let res;
+  if (loader && stack.length) { // bir klasörün içindeyken yazılan metin o listeyi süzer
+    const all = await loader(); if (s !== seq) return;
+    const n = t.toLocaleLowerCase('tr'); res = { rows: all.filter((r) => r.name.toLocaleLowerCase('tr').includes(n)), chips: [] };
+  } else { res = await api.invoke('find', t, { limit: 40, off }); if (s !== seq) return; listTitle = ''; loader = null; }
+  drawToks(res.chips); rows = res.rows; rsel = 0; drawRows();
 }
-// Arama boşken beklemek yerine son dosyalar gösterilir: çoğu zaman aranan şey zaten oradadır.
-async function showRecent() { const s = ++seq; const res = (await api.invoke('recent', { limit: 24 })).filter((r) => !/\.(lnk|tmp|ini)$/i.test(r.name)).slice(0, 8); if (s !== seq || pq.value.trim() || mode !== 'search') return; recentMode = true; rows = res; rsel = 0; drawRows(); }
-function startSearch(text = '') { listTitle = ''; recentMode = false; pq.placeholder = 'Dosya ya da klasör ara…'; pq.value = text; rows = []; showMode('search'); drawRows(); if (text) runQuery(); else showRecent(); }
-async function startList(title, loader) {
-  listTitle = title; recentMode = false; pq.value = ''; pq.placeholder = title + ' — süzmek için yaz'; rows = []; showMode('search'); list.innerHTML = `<div class="none">${orb('calm')}</div>`;
-  rows = await loader(); rsel = 0; drawRows();
+// Arama boşken beklemek yerine son açılanlar gösterilir: çoğu zaman aranan şey zaten oradadır.
+async function showRecent() { const s = ++seq; const res = await api.invoke('recent', { limit: 9 }); if (s !== seq || pq.value.trim() || mode !== 'search') return; listTitle = 'Son açılanlar'; rows = res; rsel = 0; drawRows(); }
+function startSearch(text = '') { loader = null; stack = []; off = []; listTitle = ''; pq.placeholder = 'Dosya ya da klasör ara'; pq.value = text; rows = []; showMode('search'); drawRows(); if (text) runQuery(); else showRecent(); }
+async function reload() { const s = ++seq; const res = await loader(); if (s !== seq) return; rows = res; rsel = 0; drawRows(); }
+function startList(title, fn, push = true) {
+  if (push && loader) stack.push({ title: listTitle, fn: loader }); else if (push) stack = [{ root: true }];
+  listTitle = title; loader = fn; off = []; pq.value = ''; pq.placeholder = title + ' içinde süz'; rows = []; drawToks([]);
+  showMode('search'); list.innerHTML = `<div class="none">${orb('calm')}</div>`; reload();
 }
-const byRecent = (dir) => async () => (await api.invoke('listDir', dir, false)).sort((a, b) => (b.mtime || 0) - (a.mtime || 0)).slice(0, 60);
+function goUp() { const p = stack.pop(); if (!p || p.root) return showMode('radial'); startList(p.title, p.fn, false); }
+const byRecent = (dir) => async () => (await api.invoke('listDir', dir, false)).sort((a, b) => b.is_dir - a.is_dir || (b.mtime || 0) - (a.mtime || 0)).slice(0, 80);
 
-function activate(id) {
-  if (id === 'search') return startSearch();
-  if (id === 'chat') return showMode('chat');
-  if (id === 'recent') return startList('Son dosyalar', () => api.invoke('recent', { limit: 50 }));
-  if (id === 'downloads' || id === 'documents' || id === 'desktop') return startList(ITEMS.find((i) => i.id === id).label, byRecent(known[id]));
-  if (id === 'app') return api.invoke('main:show');
-  if (id === 'organizer') return api.invoke('main:show', 'organizer');
+function activate(it) {
+  if (!it || it.id === 'search') return startSearch();
+  if (it.id === 'chat') return showMode('chat');
+  if (it.id === 'recent') return startList('Son açılanlar', () => api.invoke('recent', { limit: 40 }));
+  if (it.id === 'folders') return startList('Klasörlerim', async () => folders.map((f) => ({ path: f.path, name: f.name, parent: f.via === 'shortcut' ? 'Masaüstü kısayolu' : 'Masaüstü', is_dir: 1, kind: 'klasor' })));
+  if (it.id === 'folder') return startList(it.label, byRecent(it.path));
+  if (it.id === 'downloads' || it.id === 'documents' || it.id === 'desktop') return startList(it.label, byRecent(known[it.id]));
+  if (it.id === 'app') return api.invoke('main:show');
+  return api.invoke('main:show', it.id); // düzenleyici, disk haritası, temizlik
 }
-function openRow(i, reveal) { const r = rows[i]; if (!r) return; api.invoke(reveal ? 'reveal' : 'open', r.path); api.invoke('radial:hide'); }
+// Enter: dosyayı aç ya da klasörün içine gir. Ctrl+Enter: klasörde göster.
+function openRow(i, reveal) {
+  const r = rows[i]; if (!r) return;
+  if (r.is_dir && !reveal) return startList(r.name, byRecent(r.path));
+  api.invoke(reveal ? 'reveal' : 'open', r.path); api.invoke('radial:hide');
+}
 
 let t;
-pq.addEventListener('input', () => { clearTimeout(t); t = setTimeout(runQuery, 70); });
-list.addEventListener('click', (e) => { const r = e.target.closest('.r'); if (r) openRow(Number(r.dataset.i), !!e.target.closest('.rv')); });
-list.addEventListener('mousemove', (e) => { const r = e.target.closest('.r'); if (r && Number(r.dataset.i) !== rsel) { rsel = Number(r.dataset.i); list.querySelectorAll('.r').forEach((n) => n.classList.toggle('on', n === r)); } });
+pq.addEventListener('input', () => { off = []; clearTimeout(t); t = setTimeout(runQuery, 70); });
+list.addEventListener('click', (e) => { const r = e.target.closest('.r'); if (r) openRow(Number(r.dataset.i), e.ctrlKey); });
+list.addEventListener('mousemove', (e) => { const r = e.target.closest('.r'); if (r && Number(r.dataset.i) !== rsel) { rsel = Number(r.dataset.i); list.querySelectorAll('.r').forEach((n) => n.classList.toggle('on', n === r)); queuePreview(); } });
 $('#stage').addEventListener('mousedown', (e) => { if (mode !== 'radial' && !e.target.closest('#panel')) api.invoke('radial:hide'); });
 
 document.addEventListener('keydown', (e) => {
   if (mode === 'radial') {
     if (e.key === 'Escape') return api.invoke('radial:hide');
-    if (e.key === 'Enter') return activate(Math.hypot(vx, vy) < 30 ? 'search' : ITEMS[sel].id);
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') return setSel(sel + 1);
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') return setSel(sel - 1);
+    if (e.key === 'Enter') return activate(far() ? items[sel] : { id: 'search' });
+    if (e.key.startsWith('Arrow')) { // ok tuşlarıyla da dönülür
+      setSel(halo.classList.contains('on') ? sel + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1) : 0);
+      const a = (sel * 45 - 90) * Math.PI / 180; vx = Math.cos(a) * 72; vy = Math.sin(a) * 72; ptr.style.transform = `translate(${vx}px, ${vy}px)`;
+      return;
+    }
     if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && e.key !== ' ') { e.preventDefault(); return startSearch(e.key); } // doğrudan yazmaya başla
     return;
   }
-  if (e.key === 'Tab') { e.preventDefault(); if (mode === 'chat') startSearch(pq.value); else { const q = pq.value.trim(); showMode('chat'); if (q && !rows.length) chat.ask(q); } return; }
+  if (e.key === 'Tab') { e.preventDefault(); if (mode === 'chat') startSearch(''); else { const q = pq.value.trim(); showMode('chat'); if (q && !rows.length) chat.ask(q); } return; }
   if (mode === 'search') {
-    if (e.key === 'Escape') return showMode('radial');
+    if (e.key === 'Escape') return goUp();
+    if (e.key === 'Backspace' && !pq.value && stack.length) { e.preventDefault(); return goUp(); }
     if (e.key === 'ArrowDown') { e.preventDefault(); rsel = Math.min(rows.length - 1, rsel + 1); keepStill = true; drawRows(); }
     if (e.key === 'ArrowUp') { e.preventDefault(); rsel = Math.max(0, rsel - 1); keepStill = true; drawRows(); }
     if (e.key === 'Enter') openRow(rsel, e.ctrlKey);
@@ -218,14 +256,11 @@ document.addEventListener('keydown', (e) => {
 });
 
 api.on('chat:event', (ev) => chat && chat.onEvent(ev));
-api.on('radial:show', () => { shown = true; radial.classList.remove('open'); void radial.offsetWidth; showMode('radial'); radial.classList.add('open'); });
+api.on('radial:show', (d) => { if (d) { known = d.known || known; folders = d.folders || []; build(d.radial); } shown = true; radial.classList.remove('open'); void radial.offsetWidth; showMode('radial'); radial.classList.add('open'); });
 api.on('radial:hidden', () => { shown = false; radial.classList.remove('open'); if (document.pointerLockElement) document.exitPointerLock(); });
-api.on('test', (s) => { const [a, b] = s.split(':'); if (a === 'radial-search') startSearch(b || ''); if (a === 'radial-chat') showMode('chat'); if (a === 'radial-list') activate('recent'); if (a === 'radial') { vx = 60; vy = 0; ptr.style.transform = 'translate(60px,0)'; setSel(2); } });
-(async () => {
-  const cfg = await api.invoke('cfg:get'); known = cfg.known;
-  $('#hint').innerHTML = `<b>Fareyi bir yöne it</b> ve tıkla · <b>tekerlek</b> ile döndür · aramak için <b>yazmaya başla</b> · ${esc(cfg.hotkey.replace('Control', 'Ctrl').replace(/\+/g, ' + '))}`;
-  resetPtr();
-})();
+// Yalnızca geliştirme testi.
+api.on('test', (s) => { const [a, b] = s.split(':'); if (a === 'radial-search') startSearch(b || ''); if (a === 'radial-chat') showMode('chat'); if (a === 'radial-list') activate({ id: b || 'recent' }); if (a === 'radial') { vx = 64; vy = 0; ptr.style.transform = 'translate(64px,0)'; setSel(2); } });
+(async () => { const cfg = await api.invoke('cfg:get'); known = cfg.known; folders = cfg.folders; build(cfg.radial); resetPtr(); })();
 </script>
 </body>
 </html>

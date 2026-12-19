@@ -1,17 +1,22 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, Tray, Menu, nativeImage, shell, screen, utilityProcess, safeStorage, Notification } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, Tray, Menu, nativeImage, shell, screen, utilityProcess, safeStorage, Notification, clipboard, dialog } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { open, kindOf, makeSearch, KINDS } = require('./db');
+const { openUser, makeUsage } = require('./userdb');
+const { parseQuery } = require('./query');
 const { makeUpdater } = require('./updater');
 const { makeAI } = require('./ai');
-const { makeOrganizer } = require('./organizer');
+const { makeOrganizer, isInbox } = require('./organizer');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); return; }
 
 const UI = path.join(__dirname, '..', 'ui');
-let cfg, cfgPath, db, search, ai, organizer, indexer, updater;
+const TEST = !!process.env.PUSULA_SHOT; // geliştirme testi: kısayol, tepsi ve bildirim kurulmaz
+const ICON = nativeImage.createFromDataURL(require('./icon'));
+const RADIAL_DEFAULT = ['search', 'chat', 'recent', 'downloads', 'app', 'folders', 'desktop', 'organizer'];
+let cfg, cfgPath, db, userDb, usage, search, ai, organizer, indexer, updater;
 let mainWin = null, radialWin = null, tray = null;
 let indexStatus = { scanning: false, current: '', added: 0 };
 let quitting = false;
@@ -28,16 +33,24 @@ function defaults() {
     model: 'claude-sonnet-5-5',
     autostart: false,
     keyEnc: '',
-    organizer: { enabled: false, auto: false, hour: 18, zones: [app.getPath('desktop'), app.getPath('downloads')], target: app.getPath('documents'), minAgeHours: 24, lastRun: '' },
+    radial: RADIAL_DEFAULT,
+    organizer: { enabled: false, auto: false, hour: 18, minAgeHours: 24, lastRun: '' },
   };
 }
 function loadCfg() {
   cfgPath = path.join(app.getPath('userData'), 'config.json');
   const d = defaults();
   try { const s = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); cfg = { ...d, ...s, organizer: { ...d.organizer, ...(s.organizer || {}) } }; } catch { cfg = d; }
+  if (!Array.isArray(cfg.radial) || cfg.radial.length !== 8) cfg.radial = RADIAL_DEFAULT;
 }
 function saveCfg() { fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2)); }
-function publicCfg() { const { keyEnc, ...rest } = cfg; return { ...rest, hasKey: !!keyEnc, home: os.homedir(), known: { desktop: app.getPath('desktop'), downloads: app.getPath('downloads'), documents: app.getPath('documents'), pictures: app.getPath('pictures') } }; }
+// Bilinen klasörler. PUSULA_FAKE_HOME yalnızca geliştirme testlerinde düzenleyiciyi sahte bir ağaçta denemek içindir.
+function known() {
+  const fake = !app.isPackaged && process.env.PUSULA_FAKE_HOME;
+  if (fake) return { home: fake, desktop: path.join(fake, 'Desktop'), downloads: path.join(fake, 'Downloads'), documents: path.join(fake, 'Documents'), pictures: path.join(fake, 'Pictures') };
+  return { home: os.homedir(), desktop: app.getPath('desktop'), downloads: app.getPath('downloads'), documents: app.getPath('documents'), pictures: app.getPath('pictures') };
+}
+function publicCfg() { const { keyEnc, ...rest } = cfg; return { ...rest, hasKey: !!keyEnc, home: os.homedir(), known: known(), folders: myFolders(), version: app.getVersion() }; }
 function getKey() {
   if (!cfg.keyEnc) return '';
   try { return safeStorage.decryptString(Buffer.from(cfg.keyEnc, 'base64')); } catch { return ''; }
@@ -53,6 +66,33 @@ function detectDrives() {
     });
   });
 }
+const localRoots = () => cfg.roots.filter((r) => r.enabled && !r.network).map((r) => r.path);
+// Yerel (ağ olmayan) bir sürücüdeki mutlak yol mu? Önizleme, sürükleme ve kopyalama yalnızca bunlar için yapılır.
+const isLocal = (p) => { const r = path.parse(path.resolve(String(p))).root.toLowerCase(); return cfg.roots.some((x) => !x.network && x.path.toLowerCase() === r); };
+
+// ---------- Klasörlerim ----------
+// Masaüstünde duran klasörler ve klasöre giden kısayollar. Düzenleyicinin hedefleri, ana sayfa ve hızlı menü bunları kullanır.
+let foldersCache = { t: 0, v: [] };
+function myFolders() {
+  if (Date.now() - foldersCache.t < 8000) return foldersCache.v;
+  const desk = known().desktop, out = [], seen = new Set();
+  let ents = [];
+  try { ents = fs.readdirSync(desk, { withFileTypes: true }); } catch {}
+  for (const e of ents) {
+    if (e.name.startsWith('.') || e.name.startsWith('$')) continue;
+    let p = null, name = e.name, via = 'folder';
+    if (e.isDirectory()) p = path.join(desk, e.name);
+    else if (/\.lnk$/i.test(e.name)) {
+      try { const t = shell.readShortcutLink(path.join(desk, e.name)).target; if (t && isLocal(t) && fs.statSync(t).isDirectory()) { p = t; name = e.name.replace(/\.lnk$/i, ''); via = 'shortcut'; } } catch {}
+    }
+    if (!p || seen.has(p.toLowerCase())) continue;
+    seen.add(p.toLowerCase());
+    out.push({ name, path: p, via, inbox: isInbox(name) });
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name, 'tr', { numeric: true }));
+  foldersCache = { t: Date.now(), v: out };
+  return out;
+}
 
 // ---------- indeksleyici ----------
 function startIndexer() {
@@ -64,10 +104,10 @@ function startIndexer() {
   });
   indexer.postMessage({ type: 'init', dbPath: path.join(app.getPath('userData'), 'index.db'), cfg: idxCfg() });
 }
-const idxCfg = () => ({ roots: cfg.roots, excludeNames: cfg.excludeNames, excludePaths: cfg.excludePaths });
+const idxCfg = () => ({ roots: cfg.roots, excludeNames: cfg.excludeNames, excludePaths: cfg.excludePaths, noScan: !app.isPackaged && !!process.env.PUSULA_NOSCAN });
 function statusPayload() {
   let count = 0;
-  try { count = db.prepare('SELECT max(rowid) c FROM files').get().c || 0; } catch {}
+  try { count = db.prepare('SELECT count(*) c FROM files').get().c || 0; } catch {}
   let docs = 0;
   try { docs = db.prepare('SELECT count(*) c FROM content WHERE ok=1').get().c; } catch {}
   return { ...indexStatus, count, docs };
@@ -75,23 +115,11 @@ function statusPayload() {
 const send = (w, ch, data) => { if (w && !w.isDestroyed()) w.webContents.send(ch, data); };
 
 // ---------- pencereler ----------
-function trayIcon() {
-  const n = 32, buf = Buffer.alloc(n * n * 4);
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const dx = x - 15.5, dy = y - 15.5, d = Math.hypot(dx, dy), i = (y * n + x) * 4;
-    if (d > 15) continue;
-    let c = [0xeb, 0x63, 0x25]; // BGR mavi
-    if (Math.abs(dx) * 2.6 + Math.abs(dy) < 11) c = dy < 0 ? [255, 255, 255] : [0xfd, 0xc5, 0x93];
-    buf[i] = c[0]; buf[i + 1] = c[1]; buf[i + 2] = c[2]; buf[i + 3] = 255;
-  }
-  return nativeImage.createFromBitmap(buf, { width: n, height: n });
-}
-
 function showMain(view) {
   if (!mainWin || mainWin.isDestroyed()) {
     mainWin = new BrowserWindow({
-      width: 1240, height: 800, minWidth: 900, minHeight: 560, show: false, autoHideMenuBar: true,
-      backgroundColor: '#00000000', backgroundMaterial: 'acrylic', title: 'Pusula', icon: trayIcon(),
+      width: 1240, height: 800, minWidth: 940, minHeight: 580, show: false, autoHideMenuBar: true,
+      backgroundColor: '#00000000', backgroundMaterial: 'acrylic', title: 'Pusula', icon: ICON,
       webPreferences: { preload: path.join(__dirname, 'preload.js') },
     });
     mainWin.loadFile(path.join(UI, 'app.html'));
@@ -106,12 +134,12 @@ function showMain(view) {
 function createRadial() {
   radialWin = new BrowserWindow({
     width: 760, height: 700, show: false, frame: false, transparent: true, resizable: false, movable: false,
-    alwaysOnTop: true, skipTaskbar: true, hasShadow: false, fullscreenable: false,
+    alwaysOnTop: true, skipTaskbar: true, hasShadow: false, fullscreenable: false, icon: ICON,
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
   });
   radialWin.setAlwaysOnTop(true, 'screen-saver');
   radialWin.loadFile(path.join(UI, 'radial.html'));
-  radialWin.on('blur', () => { if (!process.env.PUSULA_SHOT) hideRadial(); });
+  radialWin.on('blur', () => { if (!TEST) hideRadial(); });
   radialWin.on('close', (e) => { if (!quitting) { e.preventDefault(); hideRadial(); } });
 }
 function hideRadial() { if (radialWin && radialWin.isVisible()) { radialWin.hide(); send(radialWin, 'radial:hidden'); } }
@@ -121,7 +149,7 @@ function toggleRadial() {
   const pt = screen.getCursorScreenPoint();
   const wa = screen.getDisplayNearestPoint(pt).workArea; // imlecin bulunduğu ekranın ortası
   radialWin.setBounds(wa); // tüm ekranı kaplayan saydam katman: imleç gizliyken pencereden çıkamaz
-  send(radialWin, 'radial:show');
+  send(radialWin, 'radial:show', { radial: cfg.radial, folders: myFolders(), known: known() });
   radialWin.setOpacity(0); radialWin.show(); radialWin.focus();
   setTimeout(() => { if (radialWin.isVisible()) radialWin.setOpacity(1); }, 45); // eski kare görünmesin
   // İmleci kilitle (gizli + sınırsız hareket). Kullanıcı hareketi sayılması için ana süreçten tetiklenir.
@@ -129,6 +157,7 @@ function toggleRadial() {
 }
 
 function registerHotkey() {
+  if (TEST) return true;
   globalShortcut.unregisterAll();
   let ok = false;
   try { ok = globalShortcut.register(cfg.hotkey, toggleRadial); } catch {}
@@ -139,6 +168,8 @@ function applyAutostart() {
 }
 
 // ---------- sorgular ----------
+const JUNK_EXT = new Set(['lnk', 'tmp', 'ini', 'log', 'db', 'dat', 'lock', 'bak', 'pyc', 'cache', 'url']);
+// Değiştirilme tarihine göre son dosyalar (asistanın aracı bunu kullanır).
 function recent({ kind, days, limit = 40 } = {}) {
   const after = days ? Date.now() - days * 864e5 : 0;
   let rows;
@@ -146,9 +177,59 @@ function recent({ kind, days, limit = 40 } = {}) {
     const exts = KINDS[kind];
     rows = db.prepare(`SELECT * FROM files WHERE is_dir=0 AND mtime>=? AND mtime<=? AND ext IN (${exts.map(() => '?').join(',')}) ORDER BY mtime DESC LIMIT ?`).all(after, Date.now() + 864e5, ...exts, limit);
   } else {
-    rows = db.prepare("SELECT * FROM files WHERE is_dir=0 AND mtime>=? AND mtime<=? AND ext IS NOT NULL AND ext NOT IN ('log','tmp','db','ini','dat','lock','bak','json','pyc','cache') ORDER BY mtime DESC LIMIT ?").all(after, Date.now() + 864e5, limit);
+    rows = db.prepare("SELECT * FROM files WHERE is_dir=0 AND mtime>=? AND mtime<=? AND ext IS NOT NULL AND ext NOT IN ('log','tmp','db','ini','dat','lock','bak','json','pyc','cache','lnk','url') ORDER BY mtime DESC LIMIT ?").all(after, Date.now() + 864e5, limit);
   }
   return rows.map((r) => ({ path: r.path, name: r.name, parent: r.parent, is_dir: 0, size: r.size, mtime: r.mtime, kind: kindOf(r) }));
+}
+// Gerçekten son AÇILAN dosyalar: Windows'un "Son kullanılanlar" listesi ile Pusula'dan açılanlar birleştirilir.
+let recentCache = { t: 0, rows: [] };
+function recentOpened(limit = 40) {
+  if (Date.now() - recentCache.t > 20000) {
+    const seen = new Map();
+    const add = (p, when) => { if (!p || !isLocal(p)) return; const k = p.toLowerCase(), cur = seen.get(k); if (!cur || cur.when < when) seen.set(k, { p, when }); };
+    for (const u of usage.recent(60)) add(u.path, u.last);
+    try {
+      const dir = app.getPath('recent');
+      const links = fs.readdirSync(dir).filter((n) => /\.lnk$/i.test(n)).map((n) => { const f = path.join(dir, n); try { return { f, t: fs.statSync(f).mtimeMs }; } catch { return null; } })
+        .filter(Boolean).sort((a, b) => b.t - a.t).slice(0, 70);
+      for (const l of links) { try { add(shell.readShortcutLink(l.f).target, l.t); } catch {} }
+    } catch {}
+    const rows = [];
+    for (const { p, when } of [...seen.values()].sort((a, b) => b.when - a.when)) {
+      if (rows.length >= 60) break;
+      let st; try { st = fs.statSync(p); } catch { continue; }
+      if (st.isDirectory()) continue;
+      const ext = path.extname(p).slice(1).toLowerCase();
+      if (!ext || JUNK_EXT.has(ext)) continue;
+      rows.push({ path: p, name: path.basename(p), parent: path.dirname(p), is_dir: 0, size: st.size, mtime: st.mtimeMs, opened: when, kind: kindOf({ is_dir: 0, ext }) });
+    }
+    if (rows.length < 12) { // yeni kurulumda liste boş kalmasın: son değişenlerle tamamla
+      const have = new Set(rows.map((r) => r.path.toLowerCase()));
+      for (const r of recent({ limit: 40 })) if (!have.has(r.path.toLowerCase()) && rows.length < 40) rows.push(r);
+    }
+    recentCache = { t: Date.now(), rows };
+  }
+  return recentCache.rows.slice(0, limit);
+}
+// Arama: süzgeç sözcükleri ayıklanır, sık açılanlar öne alınır. { rows, chips } döner.
+function find(q, o = {}) {
+  const limit = Math.min(o.limit || 60, 200);
+  const pq = parseQuery(q, Array.isArray(o.off) ? o.off : []);
+  const base = { limit, kind: o.kind, boost: usage.boost, ...pq.filters };
+  const chips = pq.chips.filter((c) => !c.soft);
+  const soft = pq.chips.find((c) => c.soft);
+  let rows = [];
+  if (soft && !pq.textNoType) { rows = search.browse({ ...base, ...pq.soft }); chips.push(soft); } // yalnızca tür: "video", "pdf geçen hafta"
+  else {
+    if (pq.text) rows = search(pq.text, base);
+    else if (Object.keys(pq.filters).length) rows = search.browse(base);
+    if (soft && rows.length < 5) { // tür sözcüğü dosya adında geçmiyorsa süzgeç olarak dene
+      const have = new Set(rows.map((r) => r.path));
+      const extra = search(pq.textNoType, { ...base, ...pq.soft }).filter((r) => !have.has(r.path));
+      if (extra.length) { rows = rows.concat(extra); chips.push(soft); }
+    }
+  }
+  return { rows: rows.slice(0, limit), chips: chips.map(({ id, label }) => ({ id, label })) };
 }
 function inIndex(p) {
   if (typeof p !== 'string') return false;
@@ -170,20 +251,21 @@ async function listDir(dir, dirsOnly) {
     row.kind = kindOf(row);
     out.push(row);
   }
-  out.sort((a, b) => b.is_dir - a.is_dir || a.name.localeCompare(b.name, 'tr'));
+  out.sort((a, b) => b.is_dir - a.is_dir || a.name.localeCompare(b.name, 'tr', { numeric: true }));
   return out;
 }
 
 // ---------- zamanlayıcı (10 dk'da bir hafif kontrol) ----------
+const notify = (opts) => { if (TEST) return { on() {}, show() {} }; return new Notification(opts); };
 async function runOrganizer(manual) {
-  const r = await organizer.propose();
+  const r = await organizer.propose(manual);
   cfg.organizer.lastRun = new Date().toDateString(); saveCfg();
   if (r.proposed && cfg.organizer.auto && !manual) {
     const ids = organizer.list().filter((m) => m.status === 'pending').map((m) => m.id);
     const a = organizer.apply(ids);
-    new Notification({ title: 'Pusula', body: `${a.ok} dosya düzenlendi. Geri almak için Düzenleyici'yi aç.` }).show();
+    notify({ title: 'Pusula', body: `${a.ok} öğe düzenlendi. Geri almak için Düzenleyici'yi aç.` }).show();
   } else if (r.proposed && !manual) {
-    const n = new Notification({ title: 'Pusula', body: `${r.proposed} dosya için düzenleme önerisi hazır.` });
+    const n = notify({ title: 'Pusula', body: `${r.proposed} öğe için düzenleme önerisi hazır.` });
     n.on('click', () => showMain('organizer')); n.show();
   }
   send(mainWin, 'organizer:changed');
@@ -196,17 +278,16 @@ function tickSchedule() {
 }
 
 // ---------- ağır işler süreci ----------
-// Disk haritası ve temizlik ana süreçte çalışırsa pencere donar; isteğe bağlı açılan ayrı bir süreçte çalışırlar.
+// Disk haritası, temizlik ve belge metni ana süreçte çalışırsa pencere donar; isteğe bağlı açılan ayrı bir süreçte çalışırlar.
 let worker = null, workerSeq = 0, workerIdle = null;
 const workerWait = new Map();
-const localRoots = () => cfg.roots.filter((r) => r.enabled && !r.network).map((r) => r.path);
 function workerCall(cmd, ...args) {
   if (!worker) {
     worker = utilityProcess.fork(path.join(__dirname, 'worker.js'), [], { serviceName: 'Pusula hesaplayıcı' });
     worker.on('message', (m) => { const w = workerWait.get(m.id); if (!w) return; workerWait.delete(m.id); m.error ? w.reject(new Error(m.error)) : w.resolve(m.result); });
     worker.on('exit', () => { worker = null; for (const w of workerWait.values()) w.reject(new Error('hesaplayıcı kapandı')); workerWait.clear(); });
     worker.postMessage({ init: { dbPath: path.join(app.getPath('userData'), 'index.db'), roots: localRoots() } });
-  } else if (cmd !== 'map') worker.postMessage({ id: 0, cmd: 'roots', args: [localRoots()] });
+  } else if (cmd !== 'map' && cmd !== 'text') worker.postMessage({ id: 0, cmd: 'roots', args: [localRoots()] });
   clearTimeout(workerIdle);
   workerIdle = setTimeout(() => { if (worker && !workerWait.size) { try { worker.kill(); } catch {} } }, 120000); // boştayken bellek tutmasın
   return new Promise((resolve, reject) => { const id = ++workerSeq; workerWait.set(id, { resolve, reject }); worker.postMessage({ id, cmd, args }); });
@@ -215,10 +296,16 @@ function workerCall(cmd, ...args) {
 // ---------- IPC ----------
 function ipc() {
   const h = (ch, fn) => ipcMain.handle(ch, (e, ...a) => fn(...a));
-  h('search', (q, o) => search(q, o));
-  h('recent', (o) => recent(o));
+  h('search', (q, o) => search(q, { ...(o || {}), boost: usage.boost }));
+  h('find', (q, o) => find(String(q || ''), o || {}));
+  h('recent', (o) => (o && o.kind ? recent(o) : recentOpened((o && o.limit) || 40)));
   h('listDir', (dir, dirsOnly) => listDir(dir, dirsOnly).catch(() => []));
   h('status', () => statusPayload());
+  h('home:get', () => ({
+    folders: myFolders(),
+    disks: localRoots().map((p) => { try { const s = fs.statfsSync(p); return { path: p, total: s.blocks * s.bsize, free: s.bfree * s.bsize }; } catch { return null; } }).filter(Boolean),
+    pending: organizer.list().filter((m) => m.status === 'pending').length,
+  }));
   h('map:get', (dir) => workerCall('map', String(dir)));
   h('clean:scan', () => workerCall('cleanScan'));
   h('clean:run', (ids) => workerCall('cleanRun', Array.isArray(ids) ? ids.map(String) : []));
@@ -228,24 +315,47 @@ function ipc() {
       try {
         const st = await fs.promises.stat(p);
         const o = { exists: true, is_dir: st.isDirectory(), size: st.size, mtime: st.mtimeMs };
-        // Küçük resim yalnızca indeksteki dosyalar için istenir (Windows'un kendi önizlemesi).
-        if (!o.is_dir && inIndex(p)) { try { o.thumb = (await nativeImage.createThumbnailFromPath(p, { width: 96, height: 96 })).toDataURL(); } catch {} }
+        if (!o.is_dir && isLocal(p)) { try { o.thumb = (await nativeImage.createThumbnailFromPath(p, { width: 96, height: 96 })).toDataURL(); } catch {} }
         out.push(o);
       } catch { out.push({ exists: false }); }
     }
     return out;
   });
+  h('file:preview', async (p0) => {
+    const p = path.resolve(String(p0));
+    if (!isLocal(p)) return null;
+    let st; try { st = await fs.promises.stat(p); } catch { return null; }
+    const isDir = st.isDirectory(), ext = isDir ? null : path.extname(p).slice(1).toLowerCase();
+    const o = { path: p, name: path.basename(p) || p, parent: path.dirname(p), is_dir: isDir ? 1 : 0, size: isDir ? null : st.size, mtime: st.mtimeMs, ctime: st.birthtimeMs, ext, kind: kindOf({ is_dir: isDir, ext }) };
+    if (isDir) { try { const es = await fs.promises.readdir(p); o.count = es.length; o.items = es.filter((n) => !/^(\.|\$|desktop\.ini$)/i.test(n)).slice(0, 12); } catch {} return o; }
+    try { o.thumb = (await nativeImage.createThumbnailFromPath(p, { width: 720, height: 720 })).toDataURL(); } catch {}
+    try { o.text = await workerCall('text', p); } catch {}
+    return o;
+  });
   h('upd:get', () => updater.get());
   h('upd:check', () => updater.check());
   h('upd:apply', () => updater.apply());
   h('upd:page', () => updater.openPage());
-  h('open', (p) => shell.openPath(p));
-  h('reveal', (p) => shell.showItemInFolder(p));
+  h('open', (p) => { usage.record(String(p)); recentCache.t = 0; return shell.openPath(String(p)); });
+  h('reveal', (p) => shell.showItemInFolder(String(p)));
+  // Dosyayı panoya "dosya olarak" koyar: Outlook, WhatsApp ya da bir klasöre yapıştırılabilir.
+  h('copy:file', (paths) => new Promise((resolve) => {
+    const list = (Array.isArray(paths) ? paths : [paths]).map(String).filter((p) => isLocal(p) && fs.existsSync(p)).slice(0, 50);
+    if (!list.length) return resolve(false);
+    const arg = list.map((p) => "'" + p.replace(/'/g, "''") + "'").join(',');
+    execFile('powershell.exe', ['-NoProfile', '-Command', `Set-Clipboard -LiteralPath ${arg}`], { windowsHide: true }, (err) => resolve(!err));
+  }));
+  h('copy:path', (p) => { clipboard.writeText(String(p)); return true; });
+  h('dialog:folder', async (start) => {
+    const r = await dialog.showOpenDialog(mainWin, { properties: ['openDirectory'], defaultPath: typeof start === 'string' ? start : undefined, title: 'Klasör seç' });
+    return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
+  });
   h('cfg:get', () => publicCfg());
   h('cfg:set', (patch) => {
-    const allowed = ['roots', 'hotkey', 'model', 'autostart', 'organizer', 'excludeNames'];
+    const allowed = ['roots', 'hotkey', 'model', 'autostart', 'organizer', 'excludeNames', 'radial'];
     const oldHot = cfg.hotkey;
     for (const k of allowed) if (k in patch) cfg[k] = k === 'organizer' ? { ...cfg.organizer, ...patch.organizer } : patch[k];
+    if (!Array.isArray(cfg.radial) || cfg.radial.length !== 8) cfg.radial = RADIAL_DEFAULT;
     let hotkeyOk = true;
     if ('hotkey' in patch) { hotkeyOk = registerHotkey(); if (!hotkeyOk) { cfg.hotkey = oldHot; registerHotkey(); } }
     if ('autostart' in patch) applyAutostart();
@@ -257,9 +367,10 @@ function ipc() {
   h('rescan', () => indexer.postMessage({ type: 'rescan', force: true }));
   h('org:list', () => organizer.list());
   h('org:run', async () => { try { return await runOrganizer(true); } catch (e) { return { error: ai.explain(e) }; } });
-  h('org:apply', (ids) => { const r = organizer.apply(ids); send(mainWin, 'organizer:changed'); return r; });
+  h('org:apply', (ids) => { const r = organizer.apply(ids); foldersCache.t = 0; send(mainWin, 'organizer:changed'); return r; });
   h('org:reject', (ids) => organizer.reject(ids));
   h('org:undo', (id) => organizer.undo(id));
+  h('org:setDest', (id, dir) => organizer.setDest(Number(id), String(dir)));
   h('chat:reset', () => ai.reset());
   ipcMain.handle('chat:send', (e, text) => {
     const wc = e.sender;
@@ -267,11 +378,18 @@ function ipc() {
   });
   h('radial:hide', () => hideRadial());
   h('main:show', (view) => { hideRadial(); showMain(view); });
+  // Sürükle-bırak: sonuç satırı başka bir programa (Outlook, WhatsApp, InDesign…) dosya olarak bırakılabilir.
+  const dragIcon = ICON.resize({ width: 40, height: 40, quality: 'best' });
+  ipcMain.on('drag', (e, paths) => {
+    const list = (Array.isArray(paths) ? paths : [paths]).map(String).filter((p) => isLocal(p) && fs.existsSync(p)).slice(0, 50);
+    if (!list.length) return;
+    try { e.sender.startDrag({ file: list[0], files: list, icon: dragIcon }); } catch {}
+  });
 }
 
 // ---------- başlangıç ----------
 app.whenReady().then(async () => {
-  app.setAppUserModelId('Pusula');
+  app.setAppUserModelId('com.pusula.app'); // kurulumun kısayoluyla aynı kimlik: görev çubuğu simgesi ve bildirimler doğru eşleşir
   loadCfg();
   if (!cfg.roots.length) { cfg.roots = await detectDrives(); saveCfg(); }
   const dbPath = path.join(app.getPath('userData'), 'index.db');
@@ -279,31 +397,35 @@ app.whenReady().then(async () => {
   try { const t = open(dbPath); const ok = t.prepare('PRAGMA quick_check').get(); t.close(); if (!ok || ok.quick_check !== 'ok') throw new Error('bozuk'); }
   catch { for (const ext of ['', '-wal', '-shm']) { try { fs.renameSync(dbPath + ext, dbPath + ext + '.bozuk-' + Date.now()); } catch {} } }
   db = open(dbPath);
+  userDb = openUser(path.join(app.getPath('userData'), 'user.db'), db); // geri alma kayıtları ve kullanım sayaçları indeksten ayrı durur
+  usage = makeUsage(userDb);
   search = makeSearch(db);
-  ai = makeAI({ getKey, getModel: () => cfg.model, search, recent, inIndex });
-  organizer = makeOrganizer({ db, getCfg: () => cfg, ai });
+  ai = makeAI({ getKey, getModel: () => cfg.model, search, recent, inIndex, fake: !app.isPackaged && !!process.env.PUSULA_FAKE_AI });
+  organizer = makeOrganizer({ db: userDb, getCfg: () => cfg, ai, getFolders: () => { foldersCache.t = 0; return myFolders(); }, known });
   updater = makeUpdater({ repo: require('../package.json').updateRepo || '', onChange: (st) => send(mainWin, 'update:status', st) });
   ipc();
   startIndexer();
   createRadial();
   const hotOk = registerHotkey();
 
-  tray = new Tray(trayIcon());
-  tray.setToolTip('Pusula — ' + cfg.hotkey.replace('Control', 'Ctrl'));
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Pusula\'yı aç', click: () => showMain() },
-    { label: 'Hızlı menü', click: toggleRadial },
-    { type: 'separator' },
-    { label: 'Çıkış', click: () => { quitting = true; app.quit(); } },
-  ]));
-  tray.on('click', () => showMain());
+  if (!TEST) {
+    tray = new Tray(ICON.resize({ width: 32, height: 32, quality: 'best' }));
+    tray.setToolTip('Pusula · ' + cfg.hotkey.replace('Control', 'Ctrl'));
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Pusula\'yı aç', click: () => showMain() },
+      { label: 'Hızlı menü', click: toggleRadial },
+      { type: 'separator' },
+      { label: 'Çıkış', click: () => { quitting = true; app.quit(); } },
+    ]));
+    tray.on('click', () => showMain());
+  }
 
   if (!process.argv.includes('--hidden')) showMain();
-  if (!hotOk) new Notification({ title: 'Pusula', body: `${cfg.hotkey} kısayolu başka bir uygulamada kullanılıyor. Ayarlardan değiştir.` }).show();
+  if (!hotOk) notify({ title: 'Pusula', body: `${cfg.hotkey} kısayolu başka bir uygulamada kullanılıyor. Ayarlardan değiştir.` }).show();
   setInterval(tickSchedule, 10 * 60e3);
-  if (updater.get().configured) { setTimeout(() => updater.check(), 8000); setInterval(() => updater.check(), 6 * 3600e3); }
+  if (updater.get().configured && !TEST) { setTimeout(() => updater.check(), 8000); setInterval(() => updater.check(), 6 * 3600e3); }
 
-  if (process.env.PUSULA_SHOT) require('./shot')({ dir: process.env.PUSULA_SHOT, getMain: () => mainWin, getRadial: () => radialWin, toggleRadial, quit: () => { quitting = true; app.quit(); } });
+  if (TEST) require('./shot')({ dir: process.env.PUSULA_SHOT, getMain: () => mainWin, getRadial: () => radialWin, toggleRadial, quit: () => { quitting = true; app.quit(); } });
 });
 app.on('second-instance', () => showMain());
 app.on('window-all-closed', () => {});

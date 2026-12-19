@@ -60,7 +60,35 @@ function makeSearch(db) {
   const esc = (t) => '"' + t.replace(/"/g, '""') + '"';
   const now = () => Date.now();
 
-  return function search(q, o = {}) {
+  // Tarih, boyut ve uzantı süzgeçleri (query.js'in ürettiği alanlar).
+  const passes = (r, o) => {
+    if (o.after && (r.mtime || 0) < o.after) return false;
+    if (o.before && (r.mtime || 0) > o.before) return false;
+    if (o.dirs && !r.is_dir) return false;
+    if (o.exts && (r.is_dir || !o.exts.includes(r.ext || ''))) return false;
+    if (o.minSize && (r.is_dir || (r.size || 0) < o.minSize)) return false;
+    if (o.maxSize && (r.is_dir || (r.size || 0) > o.maxSize)) return false;
+    return true;
+  };
+  // Metin olmadan yalnızca süzgeçle listeleme: "pdf geçen hafta" gibi.
+  function browse(o = {}) {
+    const limit = Math.min(o.limit || 60, 300);
+    const w = [], a = [];
+    if (o.dirs) w.push('is_dir=1'); else w.push('is_dir=0');
+    w.push('mtime >= ?', 'mtime <= ?'); a.push(o.after || 0, o.before || Date.now() + 864e5);
+    let exts = o.exts || (o.kind && KINDS[o.kind]) || null;
+    if (exts) { w.push(`ext IN (${exts.map(() => '?').join(',')})`); a.push(...exts); }
+    else if (!o.dirs) w.push("ext IS NOT NULL AND ext NOT IN ('log','tmp','db','ini','dat','lock','bak','lnk','pyc','cache')");
+    if (o.minSize) { w.push('size >= ?'); a.push(Math.floor(o.minSize)); }
+    if (o.maxSize) { w.push('size <= ?'); a.push(Math.floor(o.maxSize)); }
+    const order = o.minSize ? 'size DESC' : 'mtime DESC';
+    let rows = [];
+    try { rows = db.prepare(`SELECT * FROM files WHERE ${w.join(' AND ')} ORDER BY ${order} LIMIT ?`).all(...a, limit); } catch {}
+    return rows.map((r) => ({ path: r.path, name: r.name, parent: r.parent, is_dir: r.is_dir, size: r.size, mtime: r.mtime, kind: kindOf(r), score: 0 }));
+  }
+  search.browse = browse;
+  return search;
+  function search(q, o = {}) {
     const limit = Math.min(o.limit || 60, 300);
     const nq = norm(q || '').trim();
     if (!nq) return [];
@@ -85,8 +113,7 @@ function makeSearch(db) {
       if (under && !np.startsWith(under)) continue;
       const kind = kindOf(r);
       if (o.kind && o.kind !== kind) continue;
-      if (o.after && (r.mtime || 0) < o.after) continue;
-      if (o.before && (r.mtime || 0) > o.before) continue;
+      if (!passes(r, o)) continue;
       let s = 0;
       const base = r.is_dir ? r.nname : r.nname.replace(/\.[^.]+$/, '');
       if (base === nq || r.nname === nq) s += 100;
@@ -98,6 +125,7 @@ function makeSearch(db) {
       s += Math.max(0, 20 - Math.log2(1 + ageDays) * 2);
       s -= Math.min(10, r.path.split(path.sep).length);
       s -= Math.min(8, r.name.length / 12);
+      if (o.boost) s += o.boost(r.path); // sık ve yakın zamanda açılanlar öne çıkar
       out.push({ path: r.path, name: r.name, parent: r.parent, is_dir: r.is_dir, size: r.size, mtime: r.mtime, kind, score: s });
     }
     // İçerik eşleşmeleri: adında geçmese de metninde geçen belgeler (ad eşleşmelerinin altında sıralanır).
@@ -112,15 +140,14 @@ function makeSearch(db) {
           const kind = kindOf(r);
           if (o.kind && o.kind !== kind) continue;
           if (under && !norm(r.path).startsWith(under)) continue;
-          if (o.after && (r.mtime || 0) < o.after) continue;
-          if (o.before && (r.mtime || 0) > o.before) continue;
+          if (!passes(r, o)) continue;
           out.push({ path: r.path, name: r.name, parent: r.parent, is_dir: 0, size: r.size, mtime: r.mtime, kind, score: 18 - rank++ * 0.3, snippet: r.snip });
         }
       }
     }
     out.sort((a, b) => b.score - a.score);
     return out.slice(0, limit);
-  };
+  }
 }
 
 module.exports = { open, norm, kindOf, makeSearch, KINDS };

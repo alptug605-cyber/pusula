@@ -1,11 +1,10 @@
 // Disk haritası görünümü: solda boyuta göre liste, sağda iki seviyeli alan haritası (treemap).
 // app.js'teki view, content, go, setCrumbs, cfg, baseName, rootLabel değişkenlerini kullanır.
-const MAP_COL = { ...KIND_COLOR, klasor: '#94a3b8', kucuk: '#cbd5e1', sistem: '#78716c' };
+const MAP_COL = { ...KIND_COLOR, kucuk: '#c7c7cc', sistem: '#8e8e93' };
 const MAP_LABEL = { ...KIND_LABEL, kucuk: 'Küçük öğeler (gruplu)', sistem: 'Sistem ve uygulama verisi' };
 let mapSort = 'size';
 let mapRO = null;
 let mapSeq = 0;
-const nf = (n) => (n || 0).toLocaleString('tr-TR');
 const pct = (a, b) => (b ? '%' + (a / b * 100).toFixed(a / b < 0.1 ? 1 : 0).replace('.', ',') : '');
 
 // Kareye en yakın dikdörtgenler üreten standart yerleşim. items boyuta göre azalan sıralı olmalı.
@@ -66,7 +65,7 @@ async function mapView() {
   view.path = p;
   const seq = ++mapSeq;
   const parts = p.replace(/\\+$/, '').split('\\');
-  setCrumbs([{ label: 'Disk haritası' }].concat(parts.map((seg, i) => ({ label: i === 0 ? seg + '\\' : seg, path: i === 0 ? seg + '\\' : parts.slice(0, i + 1).join('\\') }))));
+  setCrumbs([{ label: 'Disk Haritası' }].concat(pathCrumbs(p)));
   content.className = 'content flush';
   if (!content.querySelector('.dm')) content.innerHTML = loading();
   const data = await api.invoke('map:get', p);
@@ -107,18 +106,18 @@ async function mapView() {
       (data.measured ? ` <b>${fmtSize(data.measured)}</b> sistem ve uygulama verisi.` : '') +
       (rest > used * 0.02 ? ` <b>${fmtSize(rest)}</b> ölçülemedi (korumalı sistem dosyaları).` : '') + '</div>';
   }
-  const row = (c) => `<div class="dr" data-p="${esc(c.path)}" data-d="${c.is_dir}" title="${esc(c.path)}">
-      <span class="di" style="--c:${MAP_COL[c.kind] || MAP_COL.diger}">${c.is_dir ? IC.folder : IC.file}</span>
+  const row = (c) => `<div class="dr" draggable="true" data-p="${esc(c.path)}" data-d="${c.is_dir}" title="${esc(c.path)}">
+      <span class="ki tile" style="--c:${MAP_COL[c.kind] || MAP_COL.diger}">${c.is_dir ? IC.folder : IC.file}</span>
       <div class="dx"><div class="d1"><b>${esc(c.name)}</b><span>${fmtSize(c.size)}</span></div>
       <div class="db"><i style="width:${max ? Math.max(0.5, c.size / max * 100) : 0}%;background:${MAP_COL[c.kind] || MAP_COL.diger}"></i></div>
       <div class="d2"><span>${c.is_dir ? `${nf(c.files)} dosya · ${nf(c.dirs)} klasör · ` : (MAP_LABEL[c.kind] || '') + ' · '}${fmtDate(c.mtime)}</span><span>${pct(c.size, data.size)}</span></div></div>
-      <button class="ib" data-rev title="Klasörde göster">${IC.reveal}</button></div>`;
+      </div>`;
 
   content.innerHTML = `<div class="dm">
     <div class="dm-l">
       <div class="dm-head">
-        <div class="dm-drives">${roots.map((r) => `<button class="chip ${p.toLowerCase().startsWith(r.path.toLowerCase()) ? 'on' : ''}" data-root="${esc(r.path)}">${esc(rootLabel(r.path))}</button>`).join('')}</div>
-        <div class="dm-title"><button class="ib up" id="dmUp" ${parent ? '' : 'disabled'} title="Üst klasör">${IC.chev}</button><b>${esc(isRoot ? rootLabel(p) : baseName(p))}</b><span>${fmtSize(data.size) || '0 B'}</span></div>
+        <div class="dm-drives">${roots.map((r) => `<button class="pill ${p.toLowerCase().startsWith(r.path.toLowerCase()) ? 'on' : ''}" data-root="${esc(r.path)}">${esc(rootLabel(r.path))}</button>`).join('')}</div>
+        <div class="dm-title"><button class="ibtn up" id="dmUp" ${parent ? '' : 'disabled'} title="Üst klasör (Backspace)">${IC.chev}</button><b>${esc(isRoot ? rootLabel(p) : baseName(p))}</b><span>${fmtSize(data.size) || '0 B'}</span></div>
         <div class="dm-sub">${nf(data.files)} dosya · ${nf(data.dirs)} klasör${data.mtime ? ' · son değişiklik ' + fmtDate(data.mtime) : ''}</div>
         <div class="dm-stack">${cats.map(([k, v]) => `<i style="flex:${v};background:${MAP_COL[k]}" title="${MAP_LABEL[k]} · ${fmtSize(v)}"></i>`).join('')}</div>
         <div class="dm-leg">${cats.filter(([, v]) => v > data.size * 0.01).slice(0, 5).map(([k, v]) => `<span><i style="background:${MAP_COL[k]}"></i>${MAP_LABEL[k]} ${pct(v, data.size)}</span>`).join('')}</div>
@@ -128,9 +127,9 @@ async function mapView() {
       <div class="dm-list">${kids.length ? kids.map(row).join('') : '<div class="empty">Bu klasörün içi için ayrıntı tutulmuyor.</div>'}${data.more ? `<div class="empty" style="padding:14px 0">ve ${nf(data.more)} küçük öğe daha</div>` : ''}</div>
     </div>
     <div class="dm-r">
-      <div class="dm-rt"><b>Alan haritası${tmNote}</b><small>Kutunun büyüklüğü kapladığı alanla orantılı · rengi içeriğin türü · tıklayınca içine girer</small></div>
+      <div class="dm-rt"><b>Alan haritası</b><small>${tmNote ? tmNote.slice(3) + ' · ' : ''}Kutunun büyüklüğü kapladığı alanla orantılı, rengi içeriğin türü</small></div>
       <div class="dm-tm" id="tm"></div>
-      <div class="dm-leg">${cats.map(([k]) => `<span><i style="background:${MAP_COL[k]}"></i>${MAP_LABEL[k]}</span>`).join('')}<span><i class="hatch" style="--c:${MAP_COL.kucuk}"></i>${MAP_LABEL.kucuk}</span></div>
+      <div class="dm-leg">${cats.map(([k]) => `<span><i style="background:${MAP_COL[k]}"></i>${MAP_LABEL[k]}</span>`).join('')}</div>
     </div></div>`;
 
   const dm = content.querySelector('.dm'), tm = $('#tm');
@@ -142,8 +141,8 @@ async function mapView() {
     const rt = e.target.closest('[data-root]'); if (rt) return go({ name: 'map', path: rt.dataset.root });
     const so = e.target.closest('[data-sort]'); if (so) { mapSort = so.dataset.sort; return mapView(); }
     const n = e.target.closest('.dr,.tb'); if (!n || !n.dataset.p) return;
-    if (e.target.closest('[data-rev]')) return api.invoke('reveal', n.dataset.p);
     if (n.dataset.d === '1' && n.dataset.p !== p) go({ name: 'map', path: n.dataset.p });
+    else if (n.dataset.d !== '1') select(n.classList.contains('dr') ? n : null, false), showPreview(n.dataset.p);
   });
   dm.addEventListener('dblclick', (e) => { const n = e.target.closest('.dr,.tb'); if (n && n.dataset.p && n.dataset.d !== '1') api.invoke('open', n.dataset.p); });
 }
