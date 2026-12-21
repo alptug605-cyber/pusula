@@ -35,7 +35,7 @@ function defaults() {
     autostart: false,
     keyEnc: '',
     radial: RADIAL_DEFAULT,
-    shotDir: '', // boş: görsel klasörünün altındaki "Ekran Görüntüleri"
+    shotDir: '', // boş: Resimler'deki ekran görüntüleri klasörü
     organizer: { enabled: false, auto: false, hour: 18, minAgeHours: 24, lastRun: '' },
   };
 }
@@ -132,11 +132,12 @@ function myFolders() {
   return out;
 }
 
-// Ekran görüntülerinin kaydedileceği yerler, öncelik sırasıyla: seçilen klasör, görsel arşivi klasörü, Resimler.
+// Ekran görüntülerinin kaydedileceği yerler, öncelik sırasıyla: seçilen klasör, sonra Resimler.
+// Windows'un kendi ekran görüntüsü klasörü varsa o kullanılır; hepsi tek yerde toplanır.
 function shotDirs(auto) {
   if (!app.isPackaged && process.env.PUSULA_CAP_DIR) return [process.env.PUSULA_CAP_DIR];
-  const f = myFolders().find((x) => !x.inbox && /g[öo]rsel/i.test(x.name));
-  return [!auto && cfg.shotDir, f && path.join(f.path, 'Ekran Görüntüleri'), path.join(known().pictures, 'Ekran Görüntüleri')].filter(Boolean);
+  const pics = known().pictures, win = path.join(pics, 'Screenshots');
+  return [!auto && cfg.shotDir, fs.existsSync(win) ? win : path.join(pics, 'Ekran Görüntüleri'), pics].filter(Boolean);
 }
 
 // ---------- indeksleyici ----------
@@ -395,7 +396,7 @@ function ipc() {
     const arg = list.map((p) => "'" + p.replace(/'/g, "''") + "'").join(',');
     execFile('powershell.exe', ['-NoProfile', '-Command', `Set-Clipboard -LiteralPath ${arg}`], { windowsHide: true }, (err) => resolve(!err));
   }));
-  h('copy:path', (p) => { clipboard.writeText(String(p)); return true; });
+  h('copy:path', async (p) => { await clipboard.writeText(String(p)); return true; });
   h('dialog:folder', async (start) => {
     const r = await dialog.showOpenDialog(mainWin, { properties: ['openDirectory'], defaultPath: typeof start === 'string' ? start : undefined, title: 'Klasör seç' });
     return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
@@ -462,7 +463,7 @@ app.whenReady().then(async () => {
   ai = makeAI({ getKey, getModel: () => cfg.model, search, recent, inIndex, fake: !app.isPackaged && !!process.env.PUSULA_FAKE_AI });
   organizer = makeOrganizer({ db: userDb, getCfg: () => cfg, ai, getFolders: () => { foldersCache.t = 0; return myFolders(); }, known });
   updater = makeUpdater({ repo: require('../package.json').updateRepo || '', onChange: (st) => send(mainWin, 'update:status', st) });
-  capture = makeCapture({ UI, preload: path.join(__dirname, 'preload.js'), icon: ICON, getDir: () => shotDirs(), test: TEST, fake: fakeScreen() });
+  capture = makeCapture({ UI, preload: path.join(__dirname, 'preload.js'), icon: ICON, getDir: () => shotDirs(), setDir: (d) => { cfg.shotDir = d; saveCfg(); send(mainWin, 'drives:changed'); }, test: TEST, fake: fakeScreen() });
   ipc();
   startIndexer();
   createRadial();

@@ -345,7 +345,7 @@ function settings() {
       <div class="slots">${cfg.radial.map((s, i) => `<label>${SLOT_NAMES[i]}<select data-slot="${i}">${slotOpts(s)}</select></label>`).join('')}</div>
     </div>
     <div class="gt">Ekran görüntüsü</div><div class="grp">
-      <div class="row"><div class="l">Kayıt klasörü<small title="${esc(cfg.shotDir || cfg.shotAuto)}">${esc(cfg.shotDir || cfg.shotAuto)}<br>Her ay için ayrı bir klasör açılır. Görüntü aynı anda panoya da kopyalanır.</small></div>${cfg.shotDir ? '<button class="btn quiet" id="shotReset">Varsayılan</button>' : ''}<button class="btn" id="shotPick">Değiştir</button></div>
+      <div class="row"><div class="l">Kayıt klasörü<small title="${esc(cfg.shotDir || cfg.shotAuto)}">${esc(cfg.shotDir || cfg.shotAuto)}<br>Görüntü aynı anda panoya da kopyalanır.</small></div>${cfg.shotDir ? '<button class="btn quiet" id="shotReset">Varsayılan</button>' : ''}<button class="btn" id="shotPick">Değiştir</button></div>
     </div>
     <div class="gt">Güncelleme</div><div class="grp" id="updGrp"></div>
     <div class="gt">İndekslenen konumlar</div><div class="grp">

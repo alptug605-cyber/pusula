@@ -31,8 +31,13 @@ module.exports = async ({ dir, getMain, getRadial, capture, toggleRadial, quit }
       if (a === 'cap-key') { const w = tgt(r[0]); inp(w, { type: 'keyDown', keyCode: r[1] }); inp(w, { type: 'keyUp', keyCode: r[1] }); await wait(500); console.log('[cap]', s, '=> seçim açık:', !!d().session, 'çekim sayısı:', d().shots.size); }
       if (a === 'cap-type') { const w = ed().win; await w.webContents.insertText(b); await wait(150); }
       if (a === 'cap-tool') { await ed().win.webContents.executeJavaScript(`document.querySelector('[data-t="${b}"]').click()`); await wait(80); }
-      if (a === 'cap-open') { await d().card.webContents.executeJavaScript("document.querySelector('#ed').click()"); await wait(1500); }
+      if (a === 'cap-open') { const c = d().card; inp(c, { type: 'mouseMove', x: 130, y: 90 }); await wait(250); inp(c, { type: 'mouseDown', x: 130, y: 90, button: 'left', clickCount: 1 }); inp(c, { type: 'mouseUp', x: 130, y: 90, button: 'left', clickCount: 1 }); await wait(1600); console.log('[cap] küçük resme tıklayınca düzenleyici açıldı:', !!ed()); }
+      if (a === 'cap-moveto') { const sh = [...d().shots.values()].pop(), old = sh.file; d().moveTo(sh, b); console.log('[cap] klasör değişti:', path.dirname(sh.file) === path.resolve(b), 'eski yerde kaldı mı:', fs.existsSync(old), 'yeni yerde:', fs.existsSync(sh.file)); }
+      if (a === 'cap-dbl') { const [x, y] = b.split('x').map(Number), w = ed().win; for (const c of [1, 2]) { inp(w, { type: 'mouseDown', x, y, button: 'left', clickCount: c }); inp(w, { type: 'mouseUp', x, y, button: 'left', clickCount: c }); } await wait(400); }
+      if (a === 'cap-shapes') console.log('[cap] şekiller:', await ed().win.webContents.executeJavaScript('JSON.stringify(shapes.map((s)=>s.t+(s.text?":"+s.text:"")+(s.x1!=null?"@"+Math.round(s.x1)+","+Math.round(s.y1):"")))+" secili="+(picked&&picked.t)'));
       if (a === 'cap-ed') await snap(ed().win, name);
+      if (a === 'cap-undo') { await ed().win.webContents.executeJavaScript("document.querySelector('#undo').click()"); await wait(120); }
+      if (a === 'cap-pick') { await ed().win.webContents.executeJavaScript(`document.querySelector('${b}').click()`); await wait(120); }
       if (a === 'cap-print') { const ws = await d().listWindows(), i = ws.findIndex((x) => x.title === b), t = Date.now(), im = i >= 0 && await d().printWindow(ws[i].hwnd); console.log('[cap] pencerenin kendisi: sıra', i, im ? JSON.stringify(im.getSize()) : 'alınamadı', Date.now() - t, 'ms', i >= 0 ? JSON.stringify([ws[i].width, ws[i].height]) : ''); if (im) fs.writeFileSync(path.join(dir, name + '.png'), im.toPNG()); }
       if (a === 'cap-card') { await wait(600); await snap(d().card, name); }
       if (a === 'cap-edit') { await d().card.webContents.executeJavaScript("document.querySelector('#ed').click()"); await wait(1500); ed().win.webContents.send('test', 'marks'); await wait(600); await snap(ed().win, name); }

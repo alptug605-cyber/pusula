@@ -1,7 +1,7 @@
 // Ekran görüntüsü: ekran o anki haliyle dondurulur, üstünde pencere / alan / tam ekran seçilir.
 // Sonuç PNG olarak kaydedilir, panoya kopyalanır ve sağ altta sürüklenebilir küçük bir kartta gösterilir.
 // Pencerelerin yeri Windows'tan (EnumWindows + DWM) okunur; okunamazsa alan ve tam ekran yine çalışır.
-const { BrowserWindow, desktopCapturer, screen, clipboard, nativeImage, ipcMain, shell, dialog } = require('electron');
+const { BrowserWindow, desktopCapturer, screen, clipboard, ClipboardItem, nativeImage, ipcMain, shell, dialog } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -97,7 +97,13 @@ async function printWindow(hwnd) {
 const handleOf = (w) => { try { const b = w.getNativeWindowHandle(); return (b.length >= 8 ? b.readBigUInt64LE() : BigInt(b.readUInt32LE())).toString(); } catch { return ''; } };
 const inter = (a, b) => { const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y), r = Math.min(a.x + a.width, b.x + b.width), t = Math.min(a.y + a.height, b.y + b.height); return r > x && t > y ? { x, y, width: r - x, height: t - y } : null; };
 
-function makeCapture({ UI, preload, icon, getDir, test, fake }) {
+// Görüntüyü panoya koyar. Hata verse de kaydı ve kartı engellemez; sonuç kartta doğru yazsın diye başarı döner.
+async function copyImage(png) {
+  try { await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]); return true; } catch (e) { console.log('[ekran görüntüsü] kopyalanamadı:', e && e.message); return false; }
+}
+
+function makeCapture({ UI, preload, icon, getDir, setDir, test, fake }) {
+  const live = !test || !!process.env.PUSULA_CAP_VISIBLE; // geliştirme testinde pano ve görünür kart yalnızca istenince kullanılır
   let session = null;       // seçim sürerken: { views, wins }
   let card = null, cardTimer = null;
   const shots = new Map();  // id -> { file, scale, displayId }
@@ -189,30 +195,25 @@ function makeCapture({ UI, preload, icon, getDir, test, fake }) {
       label = w ? w.app : 'Alan';
     }
     if (!img) img = v.img.crop(rect);
-    const shot = store(img, label, v.d.scaleFactor, v.d.id);
-    if (shot) showCard(shot);
+    const png = img.toPNG(), shot = store(png, label, v.d.scaleFactor, v.d.id);
+    const copied = live && await copyImage(png);
+    if (shot) { shot.copied = copied; showCard(shot); }
+    else dialog.showErrorBox('Pusula', copied ? 'Ekran görüntüsü kaydedilemedi, ama panoya kopyalandı. Ayarlar’dan kayıt klasörünü kontrol et.' : 'Ekran görüntüsü kaydedilemedi. Ayarlar’dan kayıt klasörünü kontrol et.');
     return shot;
   }
 
   // ---------- kaydetme ----------
-  function store(img, label, scale, displayId) {
-    const d = new Date(), month = `${d.getFullYear()}-${two(d.getMonth() + 1)}`;
-    const clean = String(label).replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 48).replace(/[. ]+$/, '') || 'Ekran';
-    const base = `${month}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.${two(d.getSeconds())} ${clean}`;
-    const png = img.toPNG();
-    for (const root of getDir()) { // ilk yer yazılamıyorsa (ör. disk takılı değil) sıradaki denenir
-      try {
-        const dir = path.join(root, month); fs.mkdirSync(dir, { recursive: true });
-        let file = path.join(dir, base + '.png'); for (let i = 2; fs.existsSync(file); i++) file = path.join(dir, `${base} (${i}).png`);
-        fs.writeFileSync(file, png, { flag: 'wx' });
-        if (!test) clipboard.writeImage(img);
-        const shot = { id: ++seq, file, scale, displayId };
-        shots.set(shot.id, shot);
-        return shot;
-      } catch {}
+  const freeFile = (dir, name) => { const { name: n, ext } = path.parse(name); let f = path.join(dir, name); for (let i = 2; fs.existsSync(f); i++) f = path.join(dir, `${n} (${i})${ext}`); return f; };
+  function store(png, label, scale, displayId) {
+    const d = new Date(), clean = String(label).replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 48).replace(/[. ]+$/, '') || 'Ekran';
+    const name = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.${two(d.getSeconds())} ${clean}.png`;
+    for (const dir of getDir()) { // ilk yer yazılamıyorsa (ör. disk takılı değil) sıradaki denenir
+      let file;
+      try { fs.mkdirSync(dir, { recursive: true }); file = freeFile(dir, name); fs.writeFileSync(file, png, { flag: 'wx' }); } catch { continue; }
+      const shot = { id: ++seq, file, scale, displayId, copied: false };
+      shots.set(shot.id, shot);
+      return shot;
     }
-    if (!test) clipboard.writeImage(img); // dosyaya yazılamasa da görüntü kaybolmasın
-    dialog.showErrorBox('Pusula', 'Ekran görüntüsü kaydedilemedi, ama panoya kopyalandı. Ayarlar’dan kayıt klasörünü kontrol et.');
     return null;
   }
 
@@ -228,11 +229,12 @@ function makeCapture({ UI, preload, icon, getDir, test, fake }) {
     win.setAlwaysOnTop(true, 'pop-up-menu');
     page(win, 'cap-card.html').then(() => {
       if (win.isDestroyed()) return;
-      win.webContents.send('cap:card', { id: shot.id, file: shot.file, name: path.basename(shot.file), img: thumb(shot, 520), test });
-      if (test) { win.setOpacity(0); win.setIgnoreMouseEvents(true); }
-      win.showInactive(); armCard(7000);
+      win.webContents.send('cap:card', cardData(shot));
+      if (!live) { win.setOpacity(0); win.setIgnoreMouseEvents(true); }
+      win.showInactive(); armCard(10000);
     }).catch(() => {});
   }
+  const cardData = (shot) => ({ id: shot.id, file: shot.file, dir: path.basename(path.dirname(shot.file)) || path.dirname(shot.file), copied: shot.copied, img: thumb(shot, 520) });
   const thumb = (shot, w) => { const i = nativeImage.createFromPath(shot.file), s = i.getSize(); return (s.width > w ? i.resize({ width: w, quality: 'best' }) : i).toDataURL(); };
   // Sürüklerken imlecin yanında görünen küçük resim (yalnızca bu oturumda alınan görüntüler için).
   function dragIcon(file) {
@@ -247,14 +249,14 @@ function makeCapture({ UI, preload, icon, getDir, test, fake }) {
     hideCard();
     const d = screen.getAllDisplays().find((x) => x.id === shot.displayId) || screen.getPrimaryDisplay();
     const s = nativeImage.createFromPath(shot.file).getSize(), w = s.width / shot.scale, h = s.height / shot.scale;
-    const a = d.workArea, W = Math.round(Math.min(a.width * 0.9, Math.max(620, w + 64))), H = Math.round(Math.min(a.height * 0.9, Math.max(420, h + 150)));
-    const win = new BrowserWindow({ x: Math.round(a.x + (a.width - W) / 2), y: Math.round(a.y + (a.height - H) / 2), width: W, height: H, minWidth: 560, minHeight: 360, show: false, autoHideMenuBar: true, backgroundColor: '#f5f5f7', title: 'İşaretle', icon, webPreferences: { preload } });
+    const a = d.workArea, W = Math.round(Math.min(a.width * 0.9, Math.max(880, w + 64))), H = Math.round(Math.min(a.height * 0.9, Math.max(420, h + 150)));
+    const win = new BrowserWindow({ x: Math.round(a.x + (a.width - W) / 2), y: Math.round(a.y + (a.height - H) / 2), width: W, height: H, minWidth: 860, minHeight: 360, show: false, autoHideMenuBar: true, backgroundColor: '#f5f5f7', title: 'Ekran görüntüsünü düzenle', icon, webPreferences: { preload } });
     const key = win.webContents.id, st = { id: shot.id, dirty: false, win };
     editors.set(key, st);
     win.on('page-title-updated', (e) => e.preventDefault());
     win.on('close', (e) => {
       if (!st.dirty) return;
-      const r = dialog.showMessageBoxSync(win, { type: 'question', title: 'Pusula', message: 'İşaretlerin kaydedilsin mi?', detail: 'Kaydetmezsen yalnızca eklediğin işaretler silinir; ekran görüntüsü kalır.', buttons: ['Kaydet', 'Kaydetme', 'Vazgeç'], defaultId: 0, cancelId: 2, noLink: true });
+      const r = dialog.showMessageBoxSync(win, { type: 'question', title: 'Pusula', message: 'Değişikliklerin kaydedilsin mi?', detail: 'Kaydetmezsen yalnızca eklediklerin silinir; ekran görüntüsü kalır.', buttons: ['Kaydet', 'Kaydetme', 'Vazgeç'], defaultId: 0, cancelId: 2, noLink: true });
       if (r === 1) return;
       e.preventDefault();
       if (r === 0) win.webContents.send('cap:saveNow');
@@ -279,17 +281,36 @@ function makeCapture({ UI, preload, icon, getDir, test, fake }) {
   ipcMain.handle('cap:reveal', (e, id) => { const s = shots.get(Number(id)); if (s) shell.showItemInFolder(s.file); hideCard(); });
   ipcMain.handle('cap:editData', (e) => { const st = editors.get(e.sender.id), s = st && shots.get(st.id); return s ? { img: 'data:image/png;base64,' + fs.readFileSync(s.file).toString('base64'), scale: s.scale } : null; });
   ipcMain.handle('cap:dirty', (e, on) => { const st = editors.get(e.sender.id); if (st) st.dirty = !!on; });
-  ipcMain.handle('cap:save', (e, bytes) => { // yalnızca bu pencerenin açtığı görüntünün üzerine yazar
+  ipcMain.handle('cap:save', async (e, bytes) => { // yalnızca bu pencerenin açtığı görüntünün üzerine yazar
     const st = editors.get(e.sender.id), s = st && shots.get(st.id); if (!s) return false;
-    const buf = Buffer.from(bytes), img = nativeImage.createFromBuffer(buf); if (img.isEmpty()) return false;
+    const buf = Buffer.from(bytes); if (nativeImage.createFromBuffer(buf).isEmpty()) return false;
     try { fs.writeFileSync(s.file, buf); } catch { return false; }
-    if (!test) clipboard.writeImage(img);
+    s.copied = live && await copyImage(buf);
     st.dirty = false; showCard(s);
     setTimeout(() => { if (!st.win.isDestroyed()) st.win.close(); }, 0);
     return true;
   });
+  ipcMain.handle('cap:saveAs', async (e, bytes) => { // seçilen yere ayrı bir kopya yazar, asıl görüntü değişmez
+    const st = editors.get(e.sender.id), s = st && shots.get(st.id); if (!s) return null;
+    const buf = Buffer.from(bytes); if (nativeImage.createFromBuffer(buf).isEmpty()) return null;
+    const r = await dialog.showSaveDialog(st.win, { title: 'Farklı kaydet', defaultPath: s.file.replace(/\.png$/i, ' düzenlenmiş.png'), filters: [{ name: 'PNG görüntüsü', extensions: ['png'] }] });
+    if (r.canceled || !r.filePath) return null;
+    try { fs.writeFileSync(r.filePath, buf); st.dirty = false; return path.basename(r.filePath); } catch { return false; }
+  });
+  // Karttan kayıt klasörü seçme: yeni klasör kalıcı olur, az önce alınan görüntü de oraya taşınır.
+  ipcMain.handle('cap:folder', async (e, id) => {
+    const s = shots.get(Number(id)); if (!s) return;
+    clearTimeout(cardTimer);
+    const r = await dialog.showOpenDialog({ title: 'Ekran görüntüleri nereye kaydedilsin?', defaultPath: path.dirname(s.file), properties: ['openDirectory', 'createDirectory'] });
+    if (!r.canceled && r.filePaths[0]) moveTo(s, r.filePaths[0]);
+    if (card && !card.isDestroyed()) { card.webContents.send('cap:card', cardData(s)); armCard(5000); }
+  });
+  function moveTo(s, dir) {
+    if (path.resolve(dir).toLowerCase() === path.dirname(s.file).toLowerCase()) return setDir(dir);
+    try { const to = freeFile(dir, path.basename(s.file)); fs.copyFileSync(s.file, to, fs.constants.COPYFILE_EXCL); fs.unlinkSync(s.file); s.file = to; setDir(dir); } catch { dialog.showErrorBox('Pusula', 'Bu klasöre yazılamıyor. Başka bir klasör seç.'); }
+  }
 
-  return { start, cancel, dragIcon, debug: () => ({ session, card, editors, shots, listWindows, printWindow }) };
+  return { start, cancel, dragIcon, debug: () => ({ session, card, editors, shots, listWindows, printWindow, moveTo }) };
 }
 
 module.exports = { makeCapture };

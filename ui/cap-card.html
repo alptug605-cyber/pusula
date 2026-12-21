@@ -6,16 +6,19 @@
 <title>Pusula önizleme</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  /* Çekimden sonra sağ altta beliren kart: küçük resim başka programa sürüklenebilir. */
+  /* Çekimden sonra sağ altta beliren kart: küçük resme tıkla = düzenle, sürükle = başka programa bırak. */
   html, body { height: 100%; overflow: hidden; background: transparent; }
   #card { position: absolute; left: 12px; right: 12px; bottom: 12px; background: rgba(251, 251, 253, .98); border-radius: var(--r4); box-shadow: 0 0 0 .5px rgba(0, 0, 0, .18), 0 8px 20px rgba(0, 0, 0, .22); padding: 8px; animation: cardIn .38s var(--ease) both; }
   @keyframes cardIn { from { opacity: 0; transform: translateX(40px); } to { opacity: 1; transform: none; } }
-  .im { height: 128px; border-radius: 7px; background: var(--bg2); position: relative; overflow: hidden; cursor: grab; }
+  .im { height: 128px; border-radius: 7px; background: var(--bg2); position: relative; overflow: hidden; cursor: pointer; }
   .im img { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 100%; border-radius: 3px; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14); }
-  .meta { font-size: 11px; color: var(--label2); padding: 7px 4px 6px; display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .im::after { content: "Düzenle"; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.94); background: rgba(28, 28, 30, .86); color: #fff; font-size: 12px; font-weight: 500; padding: 5px 12px; border-radius: 99px; opacity: 0; transition: opacity .14s, transform .2s var(--ease); pointer-events: none; }
+  .im:hover::after { opacity: 1; transform: translate(-50%, -50%); }
+  .meta { font-size: 11px; color: var(--label2); padding: 5px 0 5px 4px; display: flex; align-items: center; gap: 5px; min-width: 0; height: 32px; }
   #ok { display: grid; flex: none; }
   .meta svg { width: 13px; height: 13px; color: var(--green); flex: none; stroke-width: 2.4; }
-  .meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta .btn { height: 22px; font-size: 11px; padding: 0 6px; }
   .act { display: flex; gap: 6px; }
   .act .btn { flex: 1; justify-content: center; }
   #x { position: absolute; right: 13px; top: 13px; width: 22px; height: 22px; border-radius: 50%; background: rgba(255, 255, 255, .92); box-shadow: 0 0 0 .5px rgba(0, 0, 0, .16); opacity: 0; }
@@ -24,20 +27,21 @@
 </head>
 <body>
 <div id="card">
-  <div class="im" id="im" draggable="true"><img id="th" alt="" draggable="false"></div>
+  <div class="im" id="im" draggable="true" title="Tıkla: düzenle · Sürükle: başka programa bırak"><img id="th" alt="" draggable="false"></div>
   <button class="ibtn" id="x" title="Kapat" aria-label="Kapat"></button>
-  <div class="meta"><span id="ok"></span><span id="nm"></span></div>
-  <div class="act"><button class="btn" id="ed">İşaretle</button><button class="btn" id="rv">Klasörde göster</button></div>
+  <div class="meta"><span id="ok"></span><span id="nm"></span><button class="btn quiet" id="fd" title="Ekran görüntülerinin kaydedileceği klasörü seç">Klasörü değiştir</button></div>
+  <div class="act"><button class="btn" id="ed">Düzenle</button><button class="btn" id="rv">Klasörde göster</button></div>
 </div>
 <script src="common.js"></script>
 <script>
 let d = null;
 $('#x').innerHTML = IC.x; $('#ok').innerHTML = IC.check;
-api.on('cap:card', (o) => { d = o; $('#th').src = o.img; $('#nm').textContent = 'Kopyalandı · ' + o.name; $('#nm').title = o.file; });
+api.on('cap:card', (o) => { d = o; $('#th').src = o.img; $('#nm').textContent = (o.copied ? 'Kopyalandı · ' : 'Kaydedildi · ') + o.dir; $('#nm').title = o.file; });
+const edit = () => d && api.invoke('cap:edit', d.id);
 $('#im').addEventListener('dragstart', (e) => { e.preventDefault(); if (d) api.drag([d.file]); });
-$('#im').addEventListener('dblclick', () => d && api.invoke('open', d.file));
-$('#ed').onclick = () => d && api.invoke('cap:edit', d.id);
+$('#im').onclick = edit; $('#ed').onclick = edit;
 $('#rv').onclick = () => d && api.invoke('cap:reveal', d.id);
+$('#fd').onclick = () => d && api.invoke('cap:folder', d.id);
 $('#x').onclick = () => api.invoke('cap:close');
 const card = $('#card');
 card.addEventListener('mouseenter', () => api.invoke('cap:hover', true)); // üstündeyken kapanmaz
