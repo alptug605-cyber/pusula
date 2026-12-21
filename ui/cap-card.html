@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Pusula önizleme</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  /* Çekimden sonra sağ altta beliren kart: küçük resim başka programa sürüklenebilir. */
+  html, body { height: 100%; overflow: hidden; background: transparent; }
+  #card { position: absolute; left: 12px; right: 12px; bottom: 12px; background: rgba(251, 251, 253, .98); border-radius: var(--r4); box-shadow: 0 0 0 .5px rgba(0, 0, 0, .18), 0 8px 20px rgba(0, 0, 0, .22); padding: 8px; animation: cardIn .38s var(--ease) both; }
+  @keyframes cardIn { from { opacity: 0; transform: translateX(40px); } to { opacity: 1; transform: none; } }
+  .im { height: 128px; border-radius: 7px; background: var(--bg2); position: relative; overflow: hidden; cursor: grab; }
+  .im img { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 100%; border-radius: 3px; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14); }
+  .meta { font-size: 11px; color: var(--label2); padding: 7px 4px 6px; display: flex; align-items: center; gap: 5px; min-width: 0; }
+  #ok { display: grid; flex: none; }
+  .meta svg { width: 13px; height: 13px; color: var(--green); flex: none; stroke-width: 2.4; }
+  .meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .act { display: flex; gap: 6px; }
+  .act .btn { flex: 1; justify-content: center; }
+  #x { position: absolute; right: 13px; top: 13px; width: 22px; height: 22px; border-radius: 50%; background: rgba(255, 255, 255, .92); box-shadow: 0 0 0 .5px rgba(0, 0, 0, .16); opacity: 0; }
+  #x svg { width: 11px; height: 11px; } #card:hover #x { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="card">
+  <div class="im" id="im" draggable="true"><img id="th" alt="" draggable="false"></div>
+  <button class="ibtn" id="x" title="Kapat" aria-label="Kapat"></button>
+  <div class="meta"><span id="ok"></span><span id="nm"></span></div>
+  <div class="act"><button class="btn" id="ed">İşaretle</button><button class="btn" id="rv">Klasörde göster</button></div>
+</div>
+<script src="common.js"></script>
+<script>
+let d = null;
+$('#x').innerHTML = IC.x; $('#ok').innerHTML = IC.check;
+api.on('cap:card', (o) => { d = o; $('#th').src = o.img; $('#nm').textContent = 'Kopyalandı · ' + o.name; $('#nm').title = o.file; });
+$('#im').addEventListener('dragstart', (e) => { e.preventDefault(); if (d) api.drag([d.file]); });
+$('#im').addEventListener('dblclick', () => d && api.invoke('open', d.file));
+$('#ed').onclick = () => d && api.invoke('cap:edit', d.id);
+$('#rv').onclick = () => d && api.invoke('cap:reveal', d.id);
+$('#x').onclick = () => api.invoke('cap:close');
+const card = $('#card');
+card.addEventListener('mouseenter', () => api.invoke('cap:hover', true)); // üstündeyken kapanmaz
+card.addEventListener('mouseleave', () => api.invoke('cap:hover', false));
+</script>
+</body>
+</html>

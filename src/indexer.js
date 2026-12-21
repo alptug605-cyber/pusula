@@ -133,6 +133,7 @@ async function scanRoot(root, network) {
   const gen = Date.now();
   const skipped = [];
   await walk(root, gen, skipped);
+  if (!fs.existsSync(root)) return; // tarama sürerken disk çıkarıldı: görülemeyen dosyalar indeksten silinmesin
   const [a, b] = rangeOf(root);
   sweep.run(gen, a, b);
   setMeta.run('scan:' + root, String(gen));
@@ -143,13 +144,15 @@ async function scanRoot(root, network) {
   }
 }
 
-async function scanAll(force) {
-  if (scanning) return;
+let again = false;
+// fresh: Pusula açıldığında çağrılır; izlenmeyen USB disklerin listesi 15 dakikadan eskiyse yenilenir.
+async function scanAll(force, fresh) {
+  if (scanning) { again = true; return; }
   scanning = true;
   total = 0;
   for (const r of cfg.roots) {
     const last = Number(getMeta.get('scan:' + r.path)?.v || 0);
-    const maxAge = 22 * 3600e3; // tam tarama günde bir; aradaki değişiklikleri izleyici anında yakalar
+    const maxAge = fresh && r.usb ? 15 * 60e3 : 22 * 3600e3; // tam tarama günde bir; aradaki değişiklikleri izleyici anında yakalar
     const sized = r.network || getMeta.get('sizes:' + r.path); // boyut ölçümü hiç yapılmadıysa bir kez tara
     if (!force && sized && Date.now() - last < maxAge) continue;
     post({ type: 'progress', scanning: true, current: r.path, added: total });
@@ -158,6 +161,7 @@ async function scanAll(force) {
   scanning = false;
   try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
   post({ type: 'progress', scanning: false, added: total });
+  if (again) { again = false; return scanAll(false, fresh); } // bu sırada yeni bir disk eklenmiş olabilir
   contentPass();
 }
 
@@ -172,21 +176,23 @@ async function contentPass() {
     db.exec('DELETE FROM content WHERE file_id NOT IN (SELECT id FROM files)');
     const skip = [process.env.OneDrive, process.env.OneDriveCommercial].filter(Boolean).map((s) => s.toLowerCase() + '\\'); // buluttaki dosyaları indirtmemek için
     const net = cfg.roots.filter((r) => r.network).map((r) => r.path.toLowerCase());
-    const q = db.prepare(`SELECT f.id, f.path, f.mtime FROM files f LEFT JOIN content c ON c.file_id = f.id
+    // Takılı olmayan disklerin belgeleri atlanır; "okunamadı" diye işaretlenirse bir daha hiç denenmezdi.
+    const offline = () => cfg.roots.filter((r) => !r.network && !fs.existsSync(r.path)).map((r) => rangeOf(r.path));
+    const pick = (off) => db.prepare(`SELECT f.id, f.path, f.mtime FROM files f LEFT JOIN content c ON c.file_id = f.id
       WHERE f.is_dir = 0 AND f.ext IN (${CONTENT_EXT.map((e) => `'${e}'`).join(',')}) AND f.size > 0 AND f.size <= ${MAX_FILE}
-      AND (c.file_id IS NULL OR c.mtime != f.mtime) LIMIT 300`);
+      AND (c.file_id IS NULL OR c.mtime != f.mtime) ${off.map(() => 'AND NOT (f.path >= ? AND f.path < ?)').join(' ')} LIMIT 300`).all(...off.flat());
     const delC = db.prepare('DELETE FROM cfts WHERE rowid = ?');
     const insC = db.prepare('INSERT INTO cfts(rowid, body) VALUES(?, ?)');
     const mark = db.prepare('INSERT INTO content(file_id, mtime, ok) VALUES(?,?,?) ON CONFLICT(file_id) DO UPDATE SET mtime=excluded.mtime, ok=excluded.ok');
     let done = 0, errs = 0;
     for (;;) {
-      const batch = q.all();
+      const batch = pick(offline());
       if (!batch.length || scanning) break;
       for (const f of batch) {
         const pl = f.path.toLowerCase();
         let text = '';
         if (!skip.some((s) => pl.startsWith(s)) && !net.some((s) => pl.startsWith(s))) {
-          try { text = await extractAny(f.path, CONTENT_CHARS); } catch (e) { if (errs++ < 3) post({ type: 'log', msg: 'içerik okunamadı: ' + f.path + ' :: ' + (e && e.stack || e) }); }
+          try { text = await extractAny(f.path, CONTENT_CHARS); } catch (e) { if (!fs.existsSync(path.parse(f.path).root)) break; if (errs++ < 3) post({ type: 'log', msg: 'içerik okunamadı: ' + f.path + ' :: ' + (e && e.stack || e) }); }
         }
         try {
           delC.run(f.id);
@@ -230,6 +236,7 @@ async function flushEvents() {
         if (st.isDirectory() && !hasPath.get(full)) newDirs.push(full);
         upsert.run(...rowFor(full, st), Date.now());
       } else if (!st) {
+        if (!fs.existsSync(path.parse(full).root)) continue; // disk çıkarıldı, dosya silinmedi
         delOne.run(full);
         const [a, b] = rangeOf(full);
         delRange.run(a, b);
@@ -274,7 +281,8 @@ function startWatch() {
   for (const w of watchers) { try { w.close(); } catch {} }
   watchers = [];
   for (const r of cfg.roots) {
-    if (r.network || !fs.existsSync(r.path)) continue;
+    // USB diskler izlenmez: açık tutulan klasör, Windows'un "güvenli çıkar" demesini engeller. Onlar takılınca ve Pusula açılınca taranır.
+    if (r.network || r.usb || !fs.existsSync(r.path)) continue;
     for (const p of watchPoints(r.path)) {
       try {
         const w = fs.watch(p, { recursive: true }, (ev, fn) => onEvent(p, fn));
@@ -317,5 +325,7 @@ port.on('message', (e) => {
     startWatch();
     if (!cfg.noScan) scanAll(false); // noScan: yalnızca geliştirme testlerinde
   }
+  if (m.type === 'arrived') { for (const p of m.paths) setMeta.run('scan:' + p, '0'); scanAll(false); } // yeniden takılan disk: başka bilgisayarda değişmiş olabilir
+  if (m.type === 'fresh' && !cfg.noScan) scanAll(false, true);
   if (m.type === 'rescan' && (m.force || !cfg.noScan)) scanAll(!!m.force);
 });

@@ -1,6 +1,6 @@
 # Pusula
 
-Windows için hızlı dosya bulucu: anlık dosya ve içerik araması, her yerden açılan hızlı menü (Ctrl + Space), disk haritası, Claude destekli asistan ve klasör düzenleyici.
+Windows için hızlı dosya bulucu: anlık dosya ve içerik araması, her yerden açılan hızlı menü (Ctrl + Space), disk haritası, ekran görüntüsü, Claude destekli asistan ve klasör düzenleyici.
 
 ## Kurulum
 

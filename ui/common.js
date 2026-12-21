@@ -44,6 +44,7 @@ const IC = {
   copy: svg('<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>'),
   link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
   x: svg('<path d="m7 7 10 10M17 7 7 17"/>'),
+  shot: svg('<path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5"/><circle cx="12" cy="12" r="3.2"/>'),
   check: svg('<path d="m5.5 12.5 4.5 4.5 8.5-10"/>'),
 };
 // Tür renkleri: tek bir sistem paletinden, birbirinden ayırt edilecek kadar uzak.
@@ -179,5 +180,6 @@ const RADIAL_ITEMS = {
   search: { label: 'Ara', ic: 'search' }, chat: { label: 'Asistan', ic: 'chat' }, recent: { label: 'Son açılanlar', ic: 'clock' },
   folders: { label: 'Klasörlerim', ic: 'folders' }, downloads: { label: 'İndirilenler', ic: 'down' }, desktop: { label: 'Masaüstü', ic: 'desk' },
   documents: { label: 'Belgeler', ic: 'file' }, app: { label: 'Pusula’yı aç', ic: 'app' }, organizer: { label: 'Düzenleyici', ic: 'wand' },
+  shot: { label: 'Ekran görüntüsü', ic: 'shot' },
   map: { label: 'Disk haritası', ic: 'pie' }, clean: { label: 'Temizlik', ic: 'trash' },
 };

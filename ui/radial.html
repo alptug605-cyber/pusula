@@ -218,6 +218,7 @@ function activate(it) {
   if (it.id === 'folder') return startList(it.label, byRecent(it.path));
   if (it.id === 'downloads' || it.id === 'documents' || it.id === 'desktop') return startList(it.label, byRecent(known[it.id]));
   if (it.id === 'app') return api.invoke('main:show');
+  if (it.id === 'shot') return api.invoke('cap:start');
   return api.invoke('main:show', it.id); // düzenleyici, disk haritası, temizlik
 }
 // Enter: dosyayı aç ya da klasörün içine gir. Ctrl+Enter: klasörde göster.

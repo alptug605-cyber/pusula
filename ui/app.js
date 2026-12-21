@@ -6,7 +6,9 @@ let kindFilter = null, offChips = [], chat = null, searchSeq = 0;
 const content = $('#content'), crumbs = $('#crumbs'), chips = $('#chips'), tools = $('#tools'), q = $('#q'), pv = $('#pv');
 const baseName = (p) => p.replace(/\\+$/, '').split('\\').pop() || p;
 const dirName = (p) => { const c = p.replace(/\\+$/, ''), i = c.lastIndexOf('\\'); return i <= 2 ? c.slice(0, 3) : c.slice(0, i); };
-const rootLabel = (p) => (/^[A-Za-z]:\\$/.test(p) ? `Yerel Disk (${p.slice(0, 2)})` : baseName(p));
+const rootOf = (p) => cfg && cfg.roots.find((r) => r.path.toLowerCase() === p.toLowerCase());
+const rootLabel = (p) => (/^[A-Za-z]:\\$/.test(p) ? `${(rootOf(p) || {}).label || 'Yerel Disk'} (${p.slice(0, 2)})` : baseName(p));
+const isOff = (p) => (cfg.offline || []).includes(p);
 const folderIcon = (cls = '') => `<span class="ki ${cls}" style="--c:${KIND_COLOR.klasor}">${IC.folder}</span>`;
 const shortDir = (p) => { const s = p.replace(/\\+$/, '').split('\\'); return s.length <= 2 ? s.join('\\') : '…\\' + s.slice(-2).join('\\'); };
 
@@ -33,7 +35,7 @@ function drawTree() {
   $('#mineH').hidden = !cfg.folders.length;
   for (const f of cfg.folders) mine.appendChild(treeNode(f.path, f.name));
   for (const [p, l] of [[k.desktop, 'Masaüstü'], [k.downloads, 'İndirilenler'], [k.documents, 'Belgeler'], [k.pictures, 'Resimler']]) t.appendChild(treeNode(p, l));
-  for (const r of cfg.roots) t.appendChild(treeNode(r.path, rootLabel(r.path) + (r.network ? ' · ağ' : ''), `<span class="ki" style="--c:#8e8e93">${IC.drive}</span>`, !r.enabled));
+  for (const r of cfg.roots) t.appendChild(treeNode(r.path, rootLabel(r.path) + (r.network ? ' · ağ' : isOff(r.path) ? ' · takılı değil' : ''), `<span class="ki" style="--c:#8e8e93">${IC.drive}</span>`, !r.enabled || isOff(r.path)));
 }
 document.querySelector('.scroll').addEventListener('click', async (e) => {
   const n = e.target.closest('.tn'); if (!n || !n.dataset.p) return;
@@ -342,9 +344,12 @@ function settings() {
       <div class="row" style="padding-bottom:0"><div class="l">Menüdeki sekiz öğe<small>Her yöne bir eylem ya da kendi klasörlerinden birini koyabilirsin.</small></div></div>
       <div class="slots">${cfg.radial.map((s, i) => `<label>${SLOT_NAMES[i]}<select data-slot="${i}">${slotOpts(s)}</select></label>`).join('')}</div>
     </div>
+    <div class="gt">Ekran görüntüsü</div><div class="grp">
+      <div class="row"><div class="l">Kayıt klasörü<small title="${esc(cfg.shotDir || cfg.shotAuto)}">${esc(cfg.shotDir || cfg.shotAuto)}<br>Her ay için ayrı bir klasör açılır. Görüntü aynı anda panoya da kopyalanır.</small></div>${cfg.shotDir ? '<button class="btn quiet" id="shotReset">Varsayılan</button>' : ''}<button class="btn" id="shotPick">Değiştir</button></div>
+    </div>
     <div class="gt">Güncelleme</div><div class="grp" id="updGrp"></div>
     <div class="gt">İndekslenen konumlar</div><div class="grp">
-      ${cfg.roots.map((r, i) => `<div class="row"><div class="l">${esc(rootLabel(r.path))}${r.network ? '<small>Ağ sürücüsü: ilk tarama uzun sürebilir, günde bir kez yenilenir. Düzenleyici buraya dokunmaz.</small>' : ''}</div>${sw('root' + i, r.enabled)}</div>`).join('')}
+      ${cfg.roots.map((r, i) => `<div class="row"><div class="l">${esc(rootLabel(r.path))}${r.network ? '<small>Ağ sürücüsü: ilk tarama uzun sürebilir, günde bir kez yenilenir. Düzenleyici buraya dokunmaz.</small>' : isOff(r.path) ? '<small>Şu an takılı değil. Takınca kendiliğinden taranır.</small>' : r.usb ? '<small>Harici disk: takılınca ve Pusula’yı açtığında taranır.</small>' : ''}</div>${sw('root' + i, r.enabled)}</div>`).join('')}
       <div class="row"><div class="l">İndeksi yenile<small>Normalde gerekmez; değişiklikler anında, tam tarama günde bir kez kendiliğinden yapılır.</small></div><button class="btn" id="rescan">Şimdi tara</button></div>
     </div>
     <div class="gt">Yapay zekâ</div><div class="grp">
@@ -376,6 +381,8 @@ function settings() {
     radial[i] = v.startsWith('folder:') ? { id: 'folder', path: v.slice(7), label: (cfg.folders.find((f) => f.path === v.slice(7)) || {}).name || baseName(v.slice(7)) } : v;
     await save({ radial }); settings();
   });
+  $('#shotPick').onclick = async () => { const dir = await api.invoke('dialog:folder', cfg.shotDir || undefined); if (dir) { await save({ shotDir: dir }); settings(); } };
+  if ($('#shotReset')) $('#shotReset').onclick = async () => { await save({ shotDir: '' }); settings(); };
   $('#hot').onkeydown = async (e) => {
     e.preventDefault();
     if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
@@ -410,6 +417,7 @@ api.on('update:status', (st) => { upd = st; drawUpdate(); });
 
 // ---------- başlangıç ----------
 api.on('index:status', drawStatus);
+api.on('drives:changed', async () => { cfg = await api.invoke('cfg:get'); drawTree(); if (view.name === 'home') home(); if (view.name === 'settings') settings(); });
 api.on('organizer:changed', () => { if (view.name === 'organizer') organizerView(); });
 api.on('nav', (v) => go({ name: v }));
 // Yalnızca geliştirme testi: ekran görüntüsü aracının gönderdiği adımlar.

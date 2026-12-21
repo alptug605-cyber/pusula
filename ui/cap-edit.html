@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>İşaretle</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  /* İşaretleme: ok, kutu, yazı, bulanıklaştırma. Kaydedince dosyanın kendisi güncellenir ve yeniden kopyalanır. */
+  html, body { height: 100%; overflow: hidden; background: var(--bg2); }
+  body { display: flex; flex-direction: column; }
+  .bar { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 12px; background: #fff; border-bottom: .5px solid var(--sep); flex: none; }
+  .seg { display: inline-flex; background: var(--fill); border-radius: 8px; padding: 2px; }
+  .seg button { height: 26px; border: 0; background: none; padding: 0 11px; border-radius: 6px; display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .seg button svg { width: 15px; height: 15px; }
+  .seg button.on { background: #fff; font-weight: 500; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .06), 0 2px 5px rgba(0, 0, 0, .14); }
+  .cols { display: flex; gap: 6px; }
+  .cols button { width: 20px; height: 20px; border-radius: 50%; border: 0; background: var(--c); box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .25); }
+  .cols button.on { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--accent); }
+  .cols.off { opacity: .35; pointer-events: none; }
+  .grow { flex: 1; }
+  #stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 20px; position: relative; }
+  #cv { display: block; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .2), 0 6px 22px rgba(0, 0, 0, .14); cursor: crosshair; touch-action: none; }
+  #cv.text { cursor: text; }
+  #ti { position: absolute; border: 0; outline: 1.5px dashed var(--accent); outline-offset: 3px; background: none; padding: 0; margin: 0; font-weight: 600; font-family: var(--font); line-height: 1.2; min-width: 40px; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="seg" id="tools"></div>
+  <div class="cols" id="cols"></div>
+  <span class="grow"></span>
+  <button class="ibtn" id="undo" title="Geri al (Ctrl+Z)" aria-label="Geri al" disabled></button>
+  <button class="btn pri" id="save" title="Ctrl+S">Kaydet ve kopyala</button>
+</div>
+<div id="stage"><canvas id="cv"></canvas></div>
+<script src="common.js"></script>
+<script>
+const TOOLS = [['arrow', 'Ok', svg('<path d="M5 19 18.5 5.5"/><path d="M10 5h9v9"/>')], ['box', 'Kutu', svg('<rect x="4.5" y="5.5" width="15" height="13" rx="2"/>')], ['text', 'Yazı', svg('<path d="M5.5 7.5V5h13v2.5"/><path d="M12 5v14"/><path d="M9.5 19h5"/>')], ['blur', 'Bulanıklaştır', svg('<path d="M12 4c3.5 4 5.5 6.8 5.5 9.5a5.5 5.5 0 0 1-11 0C6.5 10.8 8.5 8 12 4Z"/>')]];
+const COLORS = ['#ff3b30', '#ff9500', '#007aff', '#1d1d1f', '#ffffff'];
+const cv = $('#cv'), g = cv.getContext('2d'), stage = $('#stage');
+let base = null, u = 1, tool = 'arrow', color = COLORS[0], shapes = [], cur = null, saving = false, input = null;
+$('#undo').innerHTML = svg('<path d="M9 7 4.5 11.5 9 16"/><path d="M5 11.5h9.5a4.5 4.5 0 0 1 0 9H12"/>');
+
+function drawBar() {
+  $('#tools').innerHTML = TOOLS.map(([id, l, ic]) => `<button data-t="${id}" class="${tool === id ? 'on' : ''}">${ic}${l}</button>`).join('');
+  $('#cols').innerHTML = COLORS.map((c) => `<button data-c="${c}" class="${color === c ? 'on' : ''}" style="--c:${c}" aria-label="Renk"></button>`).join('');
+  $('#cols').classList.toggle('off', tool === 'blur'); cv.classList.toggle('text', tool === 'text');
+}
+$('#tools').onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { commitText(); tool = b.dataset.t; drawBar(); } };
+$('#cols').onmousedown = (e) => e.preventDefault(); // yazı kutusu odağını kaybetmesin
+$('#cols').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { color = b.dataset.c; if (input) { input.style.color = color; } drawBar(); } };
+
+const norm = (s) => ({ x: Math.min(s.x1, s.x2), y: Math.min(s.y1, s.y2), w: Math.abs(s.x2 - s.x1), h: Math.abs(s.y2 - s.y1) });
+const halo = (c) => (c === '#ffffff' ? 'rgba(0,0,0,.55)' : 'rgba(255,255,255,.9)');
+function paint(s) {
+  if (s.t === 'blur') {
+    const r = norm(s); if (r.w < 2 || r.h < 2) return;
+    // Önce iri bloklara indirgenir (yazı geri okunamaz), sonra yumuşatılarak büyütülür.
+    const k = 16 * u, w = Math.max(1, Math.round(r.w / k)), h = Math.max(1, Math.round(r.h / k));
+    const a = document.createElement('canvas'); a.width = w; a.height = h; const ac = a.getContext('2d'); ac.imageSmoothingQuality = 'high'; ac.drawImage(base, r.x, r.y, r.w, r.h, 0, 0, w, h);
+    g.save(); g.beginPath(); g.rect(r.x, r.y, r.w, r.h); g.clip(); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(a, 0, 0, w, h, r.x, r.y, r.w, r.h); g.restore();
+    return;
+  }
+  g.lineJoin = 'round'; g.lineCap = 'round';
+  if (s.t === 'box') { const r = norm(s); g.beginPath(); g.roundRect(r.x, r.y, r.w, r.h, Math.min(6 * u, r.w / 2, r.h / 2)); g.strokeStyle = halo(s.c); g.lineWidth = 6 * u; g.stroke(); g.strokeStyle = s.c; g.lineWidth = 3.5 * u; g.stroke(); }
+  if (s.t === 'arrow') {
+    const dx = s.x2 - s.x1, dy = s.y2 - s.y1, L = Math.hypot(dx, dy); if (L < 2) return;
+    const ux = dx / L, uy = dy / L, hd = Math.min(20 * u, L * .6), hw = hd * .62, bx = s.x2 - ux * hd, by = s.y2 - uy * hd, t0 = 1.2 * u, t1 = Math.min(3.6 * u, hw * .5);
+    g.beginPath(); // kuyruğu ince, ucu kalın tek parça ok
+    g.moveTo(s.x1 - uy * t0, s.y1 + ux * t0); g.lineTo(bx - uy * t1, by + ux * t1); g.lineTo(bx - uy * hw, by + ux * hw); g.lineTo(s.x2, s.y2); g.lineTo(bx + uy * hw, by - ux * hw); g.lineTo(bx + uy * t1, by - ux * t1); g.lineTo(s.x1 + uy * t0, s.y1 - ux * t0); g.closePath();
+    g.strokeStyle = halo(s.c); g.lineWidth = 3.5 * u; g.stroke(); g.fillStyle = s.c; g.fill();
+  }
+  if (s.t === 'text') { g.font = `600 ${s.size}px "Segoe UI Variable Text", "Segoe UI", sans-serif`; g.textBaseline = 'top'; g.strokeStyle = halo(s.c); g.lineWidth = 4 * u; g.fillStyle = s.c; g.strokeText(s.text, s.x1, s.y1); g.fillText(s.text, s.x1, s.y1); }
+}
+function draw() {
+  if (!base) return;
+  g.drawImage(base, 0, 0);
+  const all = cur ? shapes.concat(cur) : shapes;
+  for (const s of all) if (s.t === 'blur') paint(s); // bulanıklık altta, işaretler üstte
+  for (const s of all) if (s.t !== 'blur') paint(s);
+}
+function changed() { $('#undo').disabled = !shapes.length; api.invoke('cap:dirty', shapes.length > 0); draw(); }
+function undo() { if (input) { input.remove(); input = null; return; } if (shapes.pop()) changed(); }
+$('#undo').onclick = undo;
+
+function fit() { // görüntü pencereye sığdırılır, gerçek boyutundan büyük gösterilmez
+  if (!base) return;
+  const k = Math.min(1 / u, (stage.clientWidth - 40) / cv.width, (stage.clientHeight - 40) / cv.height);
+  cv.style.width = cv.width * k + 'px'; cv.style.height = cv.height * k + 'px';
+}
+addEventListener('resize', () => { commitText(); fit(); });
+const at = (e) => { const r = cv.getBoundingClientRect(), k = cv.width / r.width; return { x: Math.max(0, Math.min(cv.width, (e.clientX - r.left) * k)), y: Math.max(0, Math.min(cv.height, (e.clientY - r.top) * k)) }; };
+function openText(p) {
+  const r = cv.getBoundingClientRect(), s = stage.getBoundingClientRect(), k = r.width / cv.width, size = 22 * u;
+  const i = input = document.createElement('input'); i.id = 'ti'; i.p = { x: p.x, y: p.y - size * .6, size };
+  i.style.cssText = `left:${r.left - s.left + p.x * k}px;top:${r.top - s.top + i.p.y * k}px;font-size:${size * k}px;color:${color};width:${Math.max(60, (cv.width - p.x) * k - 4)}px`;
+  i.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') commitText(); if (e.key === 'Escape') { input = null; i.remove(); } if (e.ctrlKey && e.key.toLowerCase() === 's') { e.preventDefault(); save(); } };
+  i.onblur = () => commitText();
+  stage.appendChild(i); setTimeout(() => i.focus(), 0);
+}
+function commitText() { const i = input; if (!i) return; input = null; const t = i.value.trim(); i.onblur = null; i.remove(); if (t) { shapes.push({ t: 'text', x1: i.p.x, y1: i.p.y + i.p.size * .1, size: i.p.size, text: t, c: color }); changed(); } }
+
+cv.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !base) return;
+  if (tool === 'text') { e.preventDefault(); if (input) return commitText(); return openText(at(e)); }
+  commitText(); const p = at(e); cur = { t: tool, x1: p.x, y1: p.y, x2: p.x, y2: p.y, c: color }; cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointermove', (e) => { if (!cur) return; const p = at(e); cur.x2 = p.x; cur.y2 = p.y; draw(); });
+cv.addEventListener('pointerup', () => { if (!cur) return; const s = cur; cur = null; if (Math.hypot(s.x2 - s.x1, s.y2 - s.y1) > 5 * u) { shapes.push(s); changed(); } else draw(); });
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  if (e.ctrlKey && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+  if (e.key === 'Escape' && cur) { cur = null; draw(); }
+});
+async function save() {
+  if (saving || !base) return; commitText(); saving = true; $('#save').disabled = true; draw();
+  const blob = await new Promise((r) => cv.toBlob(r, 'image/png'));
+  const ok = blob && await api.invoke('cap:save', new Uint8Array(await blob.arrayBuffer()));
+  if (!ok) { saving = false; $('#save').disabled = false; toast('Kaydedilemedi'); }
+}
+$('#save').onclick = save;
+api.on('cap:saveNow', save);
+// Yalnızca geliştirme testi.
+api.on('test', (s) => { if (s === 'marks') { const w = cv.width, h = cv.height; shapes = [{ t: 'blur', x1: w * .3, y1: h * .1, x2: w * .7, y2: h * .3 }, { t: 'box', x1: w * .1, y1: h * .45, x2: w * .4, y2: h * .7, c: COLORS[0] }, { t: 'arrow', x1: w * .75, y1: h * .85, x2: w * .43, y2: h * .6, c: COLORS[0] }, { t: 'text', x1: w * .6, y1: h * .87, size: 22 * u, text: 'Burayı düzeltelim', c: COLORS[2] }]; changed(); } if (s === 'save') save(); });
+
+(async () => {
+  drawBar();
+  const d = await api.invoke('cap:editData'); if (!d) return;
+  u = d.scale; const im = new Image(); im.src = d.img; await im.decode();
+  base = im; cv.width = im.naturalWidth; cv.height = im.naturalHeight; fit(); draw();
+})();
+</script>
+</body>
+</html>
