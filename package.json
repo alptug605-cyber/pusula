@@ -1,6 +1,6 @@
 {
   "name": "pusula",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "Hızlı dosya bulucu ve düzenleyici",
   "main": "src/main.js",
   "scripts": {
@@ -10,12 +10,13 @@
   "license": "ISC",
   "type": "commonjs",
   "devDependencies": {
+    "@electron/fuses": "^2.1.3",
     "@electron/packager": "^20.3.1",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.22.0",
+    "@anthropic-ai/sdk": "^1.23.0",
     "pdfjs-dist": "^6.5.438"
   },
   "productName": "Pusula",

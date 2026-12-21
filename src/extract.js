@@ -5,6 +5,7 @@ const zlib = require('node:zlib');
 
 const TEXT = new Set(['txt', 'md', 'csv', 'json', 'log', 'xml', 'html', 'htm', 'css', 'js', 'ts', 'py', 'ini', 'yml', 'yaml', 'rtf', 'srt', 'sql', 'bat', 'ps1', 'tsv']);
 const MAX_FILE = 30 * 1024 * 1024;
+const MAX_UNZIP = 64 * 1024 * 1024; // küçük görünüp belleği dolduracak kadar büyük açılan belgelere karşı toplam sınır
 
 function zipEntries(buf) {
   let i = buf.length - 22;
@@ -23,14 +24,14 @@ function zipEntries(buf) {
   }
   return out;
 }
-function zipRead(buf, e) {
+function zipRead(buf, e, max) {
   const nl = buf.readUInt16LE(e.off + 26), el = buf.readUInt16LE(e.off + 28);
   const start = e.off + 30 + nl + el;
   const data = buf.subarray(start, start + e.csize);
-  return e.method === 0 ? data : zlib.inflateRawSync(data);
+  return e.method === 0 ? data : zlib.inflateRawSync(data, { maxOutputLength: max });
 }
 function xmlText(xml) {
-  return xml.replace(/<\/(w:p|a:p|si|row)>/g, '\n').replace(/<[^>]+>/g, '')
+  return xml.replace(/<\/(w:p|a:p|si|row)>/g, '\n').replace(/<[^<>]+>/g, '')
     .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
     .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
 }
@@ -49,7 +50,8 @@ function extractText(file, maxChars = 6000) {
     const want = ext === 'docx' ? (n) => n === 'word/document.xml'
       : ext === 'pptx' ? (n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)
       : (n) => n === 'xl/sharedStrings.xml';
-    text = ents.filter((e) => want(e.name)).map((e) => xmlText(zipRead(buf, e).toString('utf8'))).join('\n---\n');
+    let left = MAX_UNZIP;
+    text = ents.filter((e) => want(e.name)).map((e) => { const raw = zipRead(buf, e, left); left = Math.max(1, left - raw.length); return xmlText(raw.toString('utf8')); }).join('\n---\n');
   } else {
     throw new Error(`.${ext} içeriği henüz okunamıyor (yalnızca ad ve konumdan değerlendir)`);
   }

@@ -13,7 +13,7 @@ const cmp = (a, b) => {
 const okPath = (p) => typeof p === 'string' && !p.includes('..') && !path.isAbsolute(p) && !p.includes('\\') && (p === 'package.json' || /^(src|ui)\/[\w.\-/]+$/.test(p));
 
 function makeUpdater({ repo, onChange }) {
-  const base = process.env.PUSULA_UPDATE_URL || (repo ? `https://github.com/${repo}/releases/latest/download` : '');
+  const base = (!app.isPackaged && process.env.PUSULA_UPDATE_URL) || (repo ? `https://github.com/${repo}/releases/latest/download` : '');
   const page = repo ? `https://github.com/${repo}/releases/latest` : '';
   const state = { current: app.getVersion(), configured: !!base, canApply: app.isPackaged, checking: false, applying: false, available: null, error: '', checkedAt: 0 };
   const pub = () => ({ ...state });

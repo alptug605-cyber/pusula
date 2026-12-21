@@ -1,4 +1,4 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, Tray, Menu, nativeImage, shell, screen, utilityProcess, safeStorage, Notification, clipboard, dialog } = require('electron');
+const { app, BrowserWindow, globalShortcut, Tray, Menu, nativeImage, shell, screen, utilityProcess, safeStorage, Notification, clipboard, dialog } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -10,11 +10,13 @@ const { makeUpdater } = require('./updater');
 const { makeAI } = require('./ai');
 const { makeOrganizer, isInbox } = require('./organizer');
 const { makeCapture } = require('./capture');
+const guard = require('./guard');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); return; }
 
-const UI = path.join(__dirname, '..', 'ui');
-const TEST = !!process.env.PUSULA_SHOT; // geliştirme testi: kısayol, tepsi ve bildirim kurulmaz
+const { UI } = guard;
+const PRELOAD = path.join(__dirname, 'preload.js');
+const TEST = !app.isPackaged && !!process.env.PUSULA_SHOT; // geliştirme testi: kısayol, tepsi ve bildirim kurulmaz
 const ICON = nativeImage.createFromDataURL(require('./icon'));
 const RADIAL_DEFAULT = ['search', 'chat', 'recent', 'downloads', 'app', 'folders', 'desktop', 'shot'];
 let cfg, cfgPath, db, userDb, usage, search, ai, organizer, indexer, updater, capture;
@@ -108,6 +110,17 @@ const localRoots = () => cfg.roots.filter((r) => r.enabled && !r.network).map((r
 // Yerel (ağ olmayan) bir sürücüdeki mutlak yol mu? Önizleme, sürükleme ve kopyalama yalnızca bunlar için yapılır.
 const isLocal = (p) => { const r = path.parse(path.resolve(String(p))).root.toLowerCase(); return cfg.roots.some((x) => !x.network && x.path.toLowerCase() === r); };
 
+// Arayüzden ya da asistanın yanıtından gelen yol: yalnızca sürücü harfli yollar ve kullanıcının kendi seçtiği klasörler geçer, gerisi null.
+// Yabancı bir ağ yoluna (\\sunucu\...) yalnızca bakmak bile Windows oturum bilgisini o sunucuya gönderir; bu yüzden hiç dokunulmaz.
+function userPath(p) {
+  if (typeof p !== 'string' || p.includes('\0')) return null;
+  const full = path.resolve(p), l = full.toLowerCase();
+  if (/^[a-z]:[\\/]/i.test(p)) return full;
+  if (!/^[\\/]{2}[^\\/?.]/.test(p)) return null;
+  const own = [...Object.values(known()), cfg.shotDir, ...cfg.radial.map((s) => s && s.path)].filter((x) => typeof x === 'string' && x).map((x) => path.resolve(x).toLowerCase().replace(/\\+$/, ''));
+  return own.some((b) => l === b || l.startsWith(b + '\\')) ? full : null;
+}
+
 // ---------- Klasörlerim ----------
 // Masaüstünde duran klasörler ve klasöre giden kısayollar. Düzenleyicinin hedefleri, ana sayfa ve hızlı menü bunları kullanır.
 let foldersCache = { t: 0, v: [] };
@@ -167,7 +180,7 @@ function showMain(view) {
     mainWin = new BrowserWindow({
       width: 1240, height: 800, minWidth: 940, minHeight: 580, show: false, autoHideMenuBar: true,
       backgroundColor: '#00000000', backgroundMaterial: 'acrylic', title: 'Pusula', icon: ICON,
-      webPreferences: { preload: path.join(__dirname, 'preload.js') },
+      webPreferences: guard.webPrefs(PRELOAD),
     });
     mainWin.loadFile(path.join(UI, 'app.html'));
     mainWin.once('ready-to-show', () => { mainWin.show(); if (view) send(mainWin, 'nav', view); });
@@ -182,7 +195,7 @@ function createRadial() {
   radialWin = new BrowserWindow({
     width: 760, height: 700, show: false, frame: false, transparent: true, resizable: false, movable: false,
     alwaysOnTop: true, skipTaskbar: true, hasShadow: false, fullscreenable: false, icon: ICON,
-    webPreferences: { preload: path.join(__dirname, 'preload.js') },
+    webPreferences: guard.webPrefs(PRELOAD),
   });
   radialWin.setAlwaysOnTop(true, 'screen-saver');
   radialWin.loadFile(path.join(UI, 'radial.html'));
@@ -346,11 +359,11 @@ function workerCall(cmd, ...args) {
 
 // ---------- IPC ----------
 function ipc() {
-  const h = (ch, fn) => ipcMain.handle(ch, (e, ...a) => fn(...a));
+  const h = (ch, fn) => guard.handle(ch, (e, ...a) => fn(...a));
   h('search', (q, o) => search(q, { ...(o || {}), boost: usage.boost }));
   h('find', (q, o) => find(String(q || ''), o || {}));
   h('recent', (o) => (o && o.kind ? recent(o) : recentOpened((o && o.limit) || 40)));
-  h('listDir', (dir, dirsOnly) => listDir(dir, dirsOnly).catch(() => []));
+  h('listDir', (dir, dirsOnly) => { const p = userPath(dir); return p ? listDir(p, dirsOnly).catch(() => []) : []; });
   h('status', () => statusPayload());
   h('home:get', () => ({
     folders: myFolders(),
@@ -362,8 +375,10 @@ function ipc() {
   h('clean:run', (ids) => workerCall('cleanRun', Array.isArray(ids) ? ids.map(String) : []));
   h('file:info', async (paths) => {
     const out = [];
-    for (const p of (Array.isArray(paths) ? paths : []).slice(0, 12).map(String)) {
+    for (const p0 of (Array.isArray(paths) ? paths : []).slice(0, 12)) {
+      const p = userPath(p0);
       try {
+        if (!p) throw new Error('izin yok');
         const st = await fs.promises.stat(p);
         const o = { exists: true, is_dir: st.isDirectory(), size: st.size, mtime: st.mtimeMs };
         if (!o.is_dir && isLocal(p)) { try { o.thumb = (await nativeImage.createThumbnailFromPath(p, { width: 96, height: 96 })).toDataURL(); } catch {} }
@@ -387,14 +402,14 @@ function ipc() {
   h('upd:check', () => updater.check());
   h('upd:apply', () => updater.apply());
   h('upd:page', () => updater.openPage());
-  h('open', (p) => { usage.record(String(p)); recentCache.t = 0; return shell.openPath(String(p)); });
-  h('reveal', (p) => shell.showItemInFolder(String(p)));
+  h('open', (p0) => { const p = userPath(p0); if (!p) return 'izin yok'; usage.record(p); recentCache.t = 0; return shell.openPath(p); });
+  h('reveal', (p0) => { const p = userPath(p0); if (p) shell.showItemInFolder(p); });
   // Dosyayı panoya "dosya olarak" koyar: Outlook, WhatsApp ya da bir klasöre yapıştırılabilir.
   h('copy:file', (paths) => new Promise((resolve) => {
     const list = (Array.isArray(paths) ? paths : [paths]).map(String).filter((p) => isLocal(p) && fs.existsSync(p)).slice(0, 50);
     if (!list.length) return resolve(false);
-    const arg = list.map((p) => "'" + p.replace(/'/g, "''") + "'").join(',');
-    execFile('powershell.exe', ['-NoProfile', '-Command', `Set-Clipboard -LiteralPath ${arg}`], { windowsHide: true }, (err) => resolve(!err));
+    // Dosya adları komut metnine yazılmaz (PowerShell ’ işaretini de tırnak sayar), ortam değişkeniyle geçer. "|" dosya adında bulunamaz.
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference = 'Stop'; Set-Clipboard -LiteralPath ($env:PUSULA_YOLLAR -split '\\|')"], { windowsHide: true, env: { ...process.env, PUSULA_YOLLAR: list.join('|') } }, (err) => resolve(!err));
   }));
   h('copy:path', async (p) => { await clipboard.writeText(String(p)); return true; });
   h('dialog:folder', async (start) => {
@@ -403,9 +418,12 @@ function ipc() {
   });
   h('cfg:get', () => publicCfg());
   h('cfg:set', (patch) => {
-    const allowed = ['roots', 'hotkey', 'model', 'autostart', 'organizer', 'excludeNames', 'radial', 'shotDir'];
+    const str = (v) => typeof v === 'string', valid = { // yalnızca bu ayarlar ve bu biçimde kabul edilir
+      roots: (v) => Array.isArray(v) && v.every((r) => r && str(r.path) && /^[a-z]:\\$/i.test(r.path)), hotkey: str, model: (v) => str(v) && /^claude-[\w.-]+$/.test(v), autostart: (v) => typeof v === 'boolean',
+      organizer: (v) => !!v && typeof v === 'object', excludeNames: (v) => Array.isArray(v) && v.every(str), radial: (v) => Array.isArray(v) && v.length === 8, shotDir: str };
+    patch = Object.fromEntries(Object.entries(patch || {}).filter(([k, v]) => Object.hasOwn(valid, k) && valid[k](v)));
     const oldHot = cfg.hotkey;
-    for (const k of allowed) if (k in patch) cfg[k] = k === 'organizer' ? { ...cfg.organizer, ...patch.organizer } : patch[k];
+    for (const k of Object.keys(patch)) cfg[k] = k === 'organizer' ? { ...cfg.organizer, ...patch.organizer } : patch[k];
     if (!Array.isArray(cfg.radial) || cfg.radial.length !== 8) cfg.radial = RADIAL_DEFAULT;
     let hotkeyOk = true;
     if ('hotkey' in patch) { hotkeyOk = registerHotkey(); if (!hotkeyOk) { cfg.hotkey = oldHot; registerHotkey(); } }
@@ -423,7 +441,7 @@ function ipc() {
   h('org:undo', (id) => organizer.undo(id));
   h('org:setDest', (id, dir) => organizer.setDest(Number(id), String(dir)));
   h('chat:reset', () => ai.reset());
-  ipcMain.handle('chat:send', (e, text) => {
+  guard.handle('chat:send', (e, text) => {
     const wc = e.sender;
     ai.chat(String(text), (type, data) => { if (!wc.isDestroyed()) wc.send('chat:event', { type, data }); });
   });
@@ -432,7 +450,7 @@ function ipc() {
   h('main:show', (view) => { hideRadial(); showMain(view); });
   // Sürükle-bırak: sonuç satırı başka bir programa (Outlook, WhatsApp, InDesign…) dosya olarak bırakılabilir.
   const dragIcon = ICON.resize({ width: 40, height: 40, quality: 'best' });
-  ipcMain.on('drag', (e, paths) => {
+  guard.listen('drag', (e, paths) => {
     const list = (Array.isArray(paths) ? paths : [paths]).map(String).filter((p) => isLocal(p) && fs.existsSync(p)).slice(0, 50);
     if (!list.length) return;
     try { e.sender.startDrag({ file: list[0], files: list, icon: capture.dragIcon(list[0]) || dragIcon }); } catch {}
@@ -449,6 +467,7 @@ function fakeScreen() {
 
 // ---------- başlangıç ----------
 app.whenReady().then(async () => {
+  guard.install();
   app.setAppUserModelId('com.pusula.app'); // kurulumun kısayoluyla aynı kimlik: görev çubuğu simgesi ve bildirimler doğru eşleşir
   loadCfg();
   if (!cfg.roots.length) { cfg.roots = (await detectDrives()) || [{ path: path.parse(os.homedir()).root, network: false, enabled: true }]; saveCfg(); }
@@ -463,7 +482,7 @@ app.whenReady().then(async () => {
   ai = makeAI({ getKey, getModel: () => cfg.model, search, recent, inIndex, fake: !app.isPackaged && !!process.env.PUSULA_FAKE_AI });
   organizer = makeOrganizer({ db: userDb, getCfg: () => cfg, ai, getFolders: () => { foldersCache.t = 0; return myFolders(); }, known });
   updater = makeUpdater({ repo: require('../package.json').updateRepo || '', onChange: (st) => send(mainWin, 'update:status', st) });
-  capture = makeCapture({ UI, preload: path.join(__dirname, 'preload.js'), icon: ICON, getDir: () => shotDirs(), setDir: (d) => { cfg.shotDir = d; saveCfg(); send(mainWin, 'drives:changed'); }, test: TEST, fake: fakeScreen() });
+  capture = makeCapture({ UI, preload: PRELOAD, icon: ICON, getDir: () => shotDirs(), setDir: (d) => { cfg.shotDir = d; saveCfg(); send(mainWin, 'drives:changed'); }, test: TEST, fake: fakeScreen() });
   ipc();
   startIndexer();
   createRadial();

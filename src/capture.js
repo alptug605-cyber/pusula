@@ -1,11 +1,12 @@
 // Ekran görüntüsü: ekran o anki haliyle dondurulur, üstünde pencere / alan / tam ekran seçilir.
 // Sonuç PNG olarak kaydedilir, panoya kopyalanır ve sağ altta sürüklenebilir küçük bir kartta gösterilir.
 // Pencerelerin yeri Windows'tan (EnumWindows + DWM) okunur; okunamazsa alan ve tam ekran yine çalışır.
-const { BrowserWindow, desktopCapturer, screen, clipboard, ClipboardItem, nativeImage, ipcMain, shell, dialog } = require('electron');
+const { BrowserWindow, desktopCapturer, screen, clipboard, ClipboardItem, nativeImage, shell, dialog } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const guard = require('./guard');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const two = (n) => String(n).padStart(2, '0');
@@ -73,8 +74,8 @@ public static class PusulaPrint {
     }
   }
 }`;
-function ps(script) {
-  return new Promise((resolve) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; ' + script], { windowsHide: true, encoding: 'utf8', maxBuffer: 4e6, timeout: 9000 }, (e, out) => resolve(e ? '' : out)));
+function ps(script, env) {
+  return new Promise((resolve) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; ' + script], { windowsHide: true, encoding: 'utf8', maxBuffer: 4e6, timeout: 9000, env: { ...process.env, ...env } }, (e, out) => resolve(e ? '' : out)));
 }
 // Görünür pencereler, en üstteki ilk sırada. Koordinatlar fiziksel piksel.
 async function listWindows() {
@@ -88,7 +89,7 @@ async function listWindows() {
 async function printWindow(hwnd) {
   const file = path.join(os.tmpdir(), `pusula-pencere-${process.pid}-${Date.now()}.png`);
   try {
-    const ok = await ps(`Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'\n${CS_PRINT}\n'@; [PusulaPrint]::Save(${BigInt(hwnd)}, '${file.replace(/'/g, "''")}')`);
+    const ok = await ps(`Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'\n${CS_PRINT}\n'@; [PusulaPrint]::Save(${BigInt(hwnd)}, $env:PUSULA_DOSYA)`, { PUSULA_DOSYA: file });
     if (!/true/i.test(ok)) return null;
     const img = nativeImage.createFromBuffer(fs.readFileSync(file));
     return img.isEmpty() ? null : img;
@@ -134,7 +135,7 @@ function makeCapture({ UI, preload, icon, getDir, setDir, test, fake }) {
       const win = new BrowserWindow({
         ...d.bounds, show: false, frame: false, thickFrame: false, roundedCorners: false, resizable: false, movable: false, minimizable: false, maximizable: false,
         alwaysOnTop: true, skipTaskbar: true, hasShadow: false, enableLargerThanScreen: true, backgroundColor: '#000000', title: 'Pusula ekran görüntüsü', icon,
-        webPreferences: { preload },
+        webPreferences: guard.webPrefs(preload),
       });
       win.setAlwaysOnTop(true, 'screen-saver');
       win.setBounds(d.bounds); // oluşturulurken görev çubuğunun üstünde kesilebiliyor; ekranın tamamı kaplanmalı
@@ -225,7 +226,7 @@ function makeCapture({ UI, preload, icon, getDir, setDir, test, fake }) {
     const d = screen.getAllDisplays().find((x) => x.id === shot.displayId) || screen.getPrimaryDisplay();
     const W = 276, H = 236, a = d.workArea;
     // focusable:false: kart açılınca yazdığın programdan çıkmazsın, hemen Ctrl+V yapabilirsin
-    const win = card = new BrowserWindow({ x: a.x + a.width - W - 4, y: a.y + a.height - H - 4, width: W, height: H, show: false, frame: false, transparent: true, resizable: false, movable: false, focusable: false, alwaysOnTop: true, skipTaskbar: true, hasShadow: false, title: 'Pusula önizleme', icon, webPreferences: { preload } });
+    const win = card = new BrowserWindow({ x: a.x + a.width - W - 4, y: a.y + a.height - H - 4, width: W, height: H, show: false, frame: false, transparent: true, resizable: false, movable: false, focusable: false, alwaysOnTop: true, skipTaskbar: true, hasShadow: false, title: 'Pusula önizleme', icon, webPreferences: guard.webPrefs(preload) });
     win.setAlwaysOnTop(true, 'pop-up-menu');
     page(win, 'cap-card.html').then(() => {
       if (win.isDestroyed()) return;
@@ -250,7 +251,7 @@ function makeCapture({ UI, preload, icon, getDir, setDir, test, fake }) {
     const d = screen.getAllDisplays().find((x) => x.id === shot.displayId) || screen.getPrimaryDisplay();
     const s = nativeImage.createFromPath(shot.file).getSize(), w = s.width / shot.scale, h = s.height / shot.scale;
     const a = d.workArea, W = Math.round(Math.min(a.width * 0.9, Math.max(880, w + 64))), H = Math.round(Math.min(a.height * 0.9, Math.max(420, h + 150)));
-    const win = new BrowserWindow({ x: Math.round(a.x + (a.width - W) / 2), y: Math.round(a.y + (a.height - H) / 2), width: W, height: H, minWidth: 860, minHeight: 360, show: false, autoHideMenuBar: true, backgroundColor: '#f5f5f7', title: 'Ekran görüntüsünü düzenle', icon, webPreferences: { preload } });
+    const win = new BrowserWindow({ x: Math.round(a.x + (a.width - W) / 2), y: Math.round(a.y + (a.height - H) / 2), width: W, height: H, minWidth: 860, minHeight: 360, show: false, autoHideMenuBar: true, backgroundColor: '#f5f5f7', title: 'Ekran görüntüsünü düzenle', icon, webPreferences: guard.webPrefs(preload) });
     const key = win.webContents.id, st = { id: shot.id, dirty: false, win };
     editors.set(key, st);
     win.on('page-title-updated', (e) => e.preventDefault());
@@ -267,21 +268,21 @@ function makeCapture({ UI, preload, icon, getDir, setDir, test, fake }) {
   }
 
   // ---------- IPC ----------
-  ipcMain.handle('cap:ready', (e) => {
+  guard.handle('cap:ready', (e) => {
     const v = viewOf(e); if (!v) return;
     v.win.showInactive();
     const cur = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id;
     if (!test && (v.d.id === cur || session.views.length === 1)) v.win.focus();
   });
-  ipcMain.handle('cap:pick', (e, sel) => pick(e, sel).then((s) => !!s));
-  ipcMain.handle('cap:cancel', () => cancel());
-  ipcMain.handle('cap:hover', (e, on) => { if (card && e.sender === card.webContents) on ? clearTimeout(cardTimer) : armCard(2500); });
-  ipcMain.handle('cap:close', () => hideCard());
-  ipcMain.handle('cap:edit', (e, id) => edit(id));
-  ipcMain.handle('cap:reveal', (e, id) => { const s = shots.get(Number(id)); if (s) shell.showItemInFolder(s.file); hideCard(); });
-  ipcMain.handle('cap:editData', (e) => { const st = editors.get(e.sender.id), s = st && shots.get(st.id); return s ? { img: 'data:image/png;base64,' + fs.readFileSync(s.file).toString('base64'), scale: s.scale } : null; });
-  ipcMain.handle('cap:dirty', (e, on) => { const st = editors.get(e.sender.id); if (st) st.dirty = !!on; });
-  ipcMain.handle('cap:save', async (e, bytes) => { // yalnızca bu pencerenin açtığı görüntünün üzerine yazar
+  guard.handle('cap:pick', (e, sel) => pick(e, sel).then((s) => !!s));
+  guard.handle('cap:cancel', () => cancel());
+  guard.handle('cap:hover', (e, on) => { if (card && e.sender === card.webContents) on ? clearTimeout(cardTimer) : armCard(2500); });
+  guard.handle('cap:close', () => hideCard());
+  guard.handle('cap:edit', (e, id) => edit(id));
+  guard.handle('cap:reveal', (e, id) => { const s = shots.get(Number(id)); if (s) shell.showItemInFolder(s.file); hideCard(); });
+  guard.handle('cap:editData', (e) => { const st = editors.get(e.sender.id), s = st && shots.get(st.id); return s ? { img: 'data:image/png;base64,' + fs.readFileSync(s.file).toString('base64'), scale: s.scale } : null; });
+  guard.handle('cap:dirty', (e, on) => { const st = editors.get(e.sender.id); if (st) st.dirty = !!on; });
+  guard.handle('cap:save', async (e, bytes) => { // yalnızca bu pencerenin açtığı görüntünün üzerine yazar
     const st = editors.get(e.sender.id), s = st && shots.get(st.id); if (!s) return false;
     const buf = Buffer.from(bytes); if (nativeImage.createFromBuffer(buf).isEmpty()) return false;
     try { fs.writeFileSync(s.file, buf); } catch { return false; }
@@ -290,7 +291,7 @@ function makeCapture({ UI, preload, icon, getDir, setDir, test, fake }) {
     setTimeout(() => { if (!st.win.isDestroyed()) st.win.close(); }, 0);
     return true;
   });
-  ipcMain.handle('cap:saveAs', async (e, bytes) => { // seçilen yere ayrı bir kopya yazar, asıl görüntü değişmez
+  guard.handle('cap:saveAs', async (e, bytes) => { // seçilen yere ayrı bir kopya yazar, asıl görüntü değişmez
     const st = editors.get(e.sender.id), s = st && shots.get(st.id); if (!s) return null;
     const buf = Buffer.from(bytes); if (nativeImage.createFromBuffer(buf).isEmpty()) return null;
     const r = await dialog.showSaveDialog(st.win, { title: 'Farklı kaydet', defaultPath: s.file.replace(/\.png$/i, ' düzenlenmiş.png'), filters: [{ name: 'PNG görüntüsü', extensions: ['png'] }] });
@@ -298,7 +299,7 @@ function makeCapture({ UI, preload, icon, getDir, setDir, test, fake }) {
     try { fs.writeFileSync(r.filePath, buf); st.dirty = false; return path.basename(r.filePath); } catch { return false; }
   });
   // Karttan kayıt klasörü seçme: yeni klasör kalıcı olur, az önce alınan görüntü de oraya taşınır.
-  ipcMain.handle('cap:folder', async (e, id) => {
+  guard.handle('cap:folder', async (e, id) => {
     const s = shots.get(Number(id)); if (!s) return;
     clearTimeout(cardTimer);
     const r = await dialog.showOpenDialog({ title: 'Ekran görüntüleri nereye kaydedilsin?', defaultPath: path.dirname(s.file), properties: ['openDirectory', 'createDirectory'] });
